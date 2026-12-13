@@ -370,6 +370,7 @@ class DesktopUI:
             if n==6:
                 content.addWidget(self.label("Windows "+settings.VERSION+"  •  متوافق مع iPhone 0.2.2","section"))
                 content.addWidget(self.label("Ctrl + Shift + Enter للإرسال اليدوي · Ctrl + C لنسخ الصورة · Ctrl + S للحفظ · Ctrl + O للفتح · Alt + 1…4 للتنقل.","muted"))
+                content.addWidget(self.button("فتح مجلد سجلات التشغيل",self.open_diagnostics,symbol="folder"))
                 content.addWidget(self.button("تحميل التحديثات من GitHub",self.open_updates,symbol="open"))
             content.addStretch(); card=self.card(content,True); self.settings_cards.append(card); self.settings_stack.addWidget(card)
         nav_body.addStretch(); self.settings_nav_card=self.card(nav_body); self.settings_nav_card.setFixedWidth(214)
@@ -401,7 +402,7 @@ class DesktopUI:
             self.settings_animation.setStartValue(.88); self.settings_animation.setEndValue(1.); self.settings_animation.start()
 
     def motion_allowed(self):
-        return not (self.preferences["reduce_motion"] or self.platform_reduce or self.high_contrast) and self.isVisible() and not self.isMinimized()
+        return not (self.recovery or self.preferences["reduce_motion"] or self.platform_reduce or self.high_contrast) and self.isVisible() and not self.isMinimized()
 
     def settle_motion(self):
         self.page_animation.stop(); self.fade_effect.setOpacity(1)
@@ -435,7 +436,8 @@ class DesktopUI:
         for action,symbol in getattr(self,"tray_icons",[]): action.setIcon(icon(symbol,self.tokens["muted"]))
         for t in self.toggles: t.update()
         for w in self.findChildren(Symbol)+self.findChildren(PhoneArtwork)+self.findChildren(PairingArtwork): w.update()
-        apply_chrome(self,self.preferences["theme"]=="dark",self.preferences["materials"] and not self.high_contrast and not self.platform_solid)
+        if not self.recovery:
+            apply_chrome(self,self.preferences["theme"]=="dark",self.preferences["materials"] and not self.high_contrast and not self.platform_solid)
         if not self.motion_allowed(): self.settle_motion()
         self.adapt_timer.start(); self.image_preview.update(); self.history_preview.update(); self.history_list.viewport().update(); self.history.viewport().update(); self.transfer_path.update()
 

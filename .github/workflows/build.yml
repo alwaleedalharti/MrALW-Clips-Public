@@ -24,7 +24,7 @@ jobs:
   startup-tests:
     if: >-
       inputs.platform == 'startup-tests' &&
-      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/windows/startup-fixes-0351')
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/windows/startup-stability-0352')
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -42,7 +42,7 @@ jobs:
   windows:
     if: >-
       (github.ref == 'refs/heads/main' && (inputs.platform == 'windows' || inputs.platform == 'all' || inputs.platform == 'release')) ||
-      (github.ref == 'refs/heads/windows/startup-fixes-0351' && inputs.platform == 'windows')
+      (github.ref == 'refs/heads/windows/startup-stability-0352' && inputs.platform == 'windows')
     timeout-minutes: 30
     runs-on: windows-latest
     steps:
@@ -72,22 +72,6 @@ jobs:
         env:
           QT_QPA_PLATFORM: windows
         run: python windows/verify_motion.py --output windows/build/previews/micro-interactions
-      - name: Build comparison EXE from the original 0.3.5 source
-        if: github.ref == 'refs/heads/windows/startup-fixes-0351'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: 6217b5d797643df101f2c5457d534c18a0d061dc
-          path: baseline
-      - name: Package comparison EXE
-        if: github.ref == 'refs/heads/windows/startup-fixes-0351'
-        working-directory: baseline/windows
-        env:
-          QT_QPA_PLATFORM: offscreen
-        run: |
-          python build_assets.py
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --name MrALWClip --icon app.ico --add-data "assets;assets" app.py
       - name: Generate application icon
         working-directory: windows
         env:
@@ -96,6 +80,8 @@ jobs:
       - name: Bundle fast-start Windows application directory
         working-directory: windows
         run: python -m PyInstaller --noconfirm --clean --onedir --windowed --name MrALWClip --icon app.ico --add-data "assets;assets" launcher.py
+      - name: Include optional external exit-code logging
+        run: Get-Content windows/Start-Diagnostic.cmd | Set-Content -Encoding ascii windows/dist/MrALWClip/Start-Diagnostic.cmd
       - name: Archive before running the application
         working-directory: windows/dist
         run: python -m zipfile -c MrALWClip-Windows.zip MrALWClip
@@ -110,10 +96,12 @@ jobs:
       - name: Packaged Windows lifecycle acceptance
         env:
           QT_QPA_PLATFORM: windows
+        run: python windows/verify_packaged.py windows/dist/MrALWClip/MrALWClip.exe
+      - name: Verify the Windows archive and record its checksum
         run: |
-          $compare = @()
-          if (Test-Path baseline/windows/dist/MrALWClip.exe) { $compare += 'baseline/windows/dist/MrALWClip.exe' }
-          python windows/verify_packaged.py windows/dist/MrALWClip/MrALWClip.exe @compare
+          python -m zipfile -t windows/dist/MrALWClip-Windows.zip
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Write-Output ("WINDOWS_ZIP_SHA256=" + (Get-FileHash windows/dist/MrALWClip-Windows.zip -Algorithm SHA256).Hash.ToLowerInvariant())
       - name: Record resolved dependencies
         run: python -m pip freeze > windows/dist/dependencies.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -127,7 +115,7 @@ jobs:
   windows-draft:
     if: >-
       github.repository == 'alwaleedalharti/MrALW-Clips-Public' &&
-      github.ref == 'refs/heads/windows/startup-fixes-0351' && inputs.platform == 'windows-draft'
+      github.ref == 'refs/heads/windows/startup-stability-0352' && inputs.platform == 'windows-draft'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -151,7 +139,7 @@ jobs:
           gh api "$base/jobs" | jq -e --arg sha "$sha" '
             any(.jobs[]; .name == "windows" and .head_sha == $sha and .conclusion == "success")'
           echo "BUILD_SHA=$sha" >> "$GITHUB_ENV"
-          echo "TAG=windows-0.3.5.1-test-$BUILD" >> "$GITHUB_ENV"
+          echo "TAG=windows-0.3.5.2-test-$BUILD" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: MrALWClip-Windows

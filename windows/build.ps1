@@ -20,6 +20,7 @@ try {
     & .\.venv\Scripts\python.exe -m PyInstaller --noconfirm --clean --onedir --windowed --name MrALWClip --icon app.ico --add-data "assets;assets" launcher.py
     if ($LASTEXITCODE -ne 0) { throw 'EXE build failed.' }
     & .\.venv\Scripts\python.exe -m pip freeze | Set-Content dist\dependencies.txt
+    Get-Content Start-Diagnostic.cmd | Set-Content -Encoding ascii dist\MrALWClip\Start-Diagnostic.cmd
     & .\.venv\Scripts\python.exe -m zipfile -c dist\MrALWClip-Windows.zip dist\MrALWClip
     if ($LASTEXITCODE -ne 0) { throw 'Packaging failed.' }
     Write-Host 'Built: windows\dist\MrALWClip-Windows.zip'

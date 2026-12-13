@@ -22,6 +22,7 @@ from native import accessibility_preferences, clipboard_sequence, native_hidden
 from capture import CaptureCoordinator, prepare_capture
 from design import icon
 import settings
+from startup_log import ignore_event
 
 BUILD_URL = "https://github.com/alwaleedalharti/MrALW-Clips-Public/releases"
 
@@ -58,8 +59,10 @@ class Bridge(QObject):
 
 
 class Window(DesktopUI, QMainWindow):
-    def __init__(self, *, preview=False, preferences=None):
+    def __init__(self, *, preview=False, preferences=None, trace=ignore_event, recovery=False):
         super().__init__()
+        self.trace = trace
+        self.recovery = recovery
         self.preview_mode = preview
         self.preferences = settings.validate(preferences if preferences is not None else settings.load())
         if not preview and os.name == "nt":
@@ -70,6 +73,7 @@ class Window(DesktopUI, QMainWindow):
         self.base_font_size = max(10.5, QApplication.font().pointSizeF())
         self.store = ImageStore(ttl=self.preferences["ttl"], capacity=self.preferences["capacity"])
         self.identity = None if preview else load_identity()
+        self.trace("identity-ready")
         self.server = None; self.pending_server = None; self.start_pending = False; self.shutting_down = False
         self.server_lifecycle = threading.Lock()
         self.paused = False; self.epoch = 0; self.selected = ""; self.last_ids = []
@@ -88,10 +92,14 @@ class Window(DesktopUI, QMainWindow):
         self.bridge.captured.connect(self.capture_finished, Qt.ConnectionType.QueuedConnection)
         self.bridge.started.connect(self.server_started, Qt.ConnectionType.QueuedConnection)
         self.setWindowTitle("MrALW Clip · " + settings.VERSION)
-        self.resize(1440, 1000); self.setMinimumSize(820, 620)
+        self.resize(1280, 860); self.setMinimumSize(820, 620)
         self.setWindowIcon(brand_icon()); self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
-        self.build_ui(); self.setup_tray(); self.apply_theme()
-        self.timer = QTimer(self); self.timer.timeout.connect(self.refresh); self.timer.start(500)
+        self.build_ui()
+        self.trace("ui-built")
+        self.setup_tray()
+        self.trace("tray-ready")
+        self.apply_theme()
+        self.timer = QTimer(self); self.timer.timeout.connect(self.refresh_tick); self.timer.start(500)
         self.clipboard = QApplication.clipboard(); self.clipboard.dataChanged.connect(self.clipboard_changed)
         self.shortcuts = []
         for sequence, action in [("Ctrl+Shift+Return", lambda: self.clipboard_changed(force=True)),
@@ -107,7 +115,9 @@ class Window(DesktopUI, QMainWindow):
         self.auto_start_timer = QTimer(self)
         self.auto_start_timer.setSingleShot(True)
         self.auto_start_timer.timeout.connect(self.start)
-        if self.preferences["auto_connect"] and not preview:
+        if recovery:
+            self.status.setText("بدء احتياطي بعد انقطاع التشغيل مرتين. اضغط «بدء الاتصال» للنقل. لم تتغير إعداداتك.")
+        elif self.preferences["auto_connect"] and not preview:
             self.auto_start_timer.start(100)
 
     def focus_changed(self, old, now):
@@ -136,7 +146,8 @@ class Window(DesktopUI, QMainWindow):
         action("بدء / إيقاف الاتصال",self.toggle_server,"wifi")
         action("ربط جهاز",lambda:(self.restore_window(),self.navigate(3)),"plus")
         menu.addSeparator(); action("خروج كامل",self.quit,"close")
-        self.tray.setContextMenu(menu)
+        self.tray_menu = menu
+        self.tray.setContextMenu(self.tray_menu)
         self.tray.activated.connect(lambda reason: self.restore_window() if reason in (
             QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick) else None)
         if QSystemTrayIcon.isSystemTrayAvailable() and not self.preview_mode: self.tray.show()
@@ -150,6 +161,7 @@ class Window(DesktopUI, QMainWindow):
         # it before showNormal so re-launch actually shows the existing HWND.
         if self.shutting_down:
             return
+        self.trace("restore")
         if self.isVisible() and not self.isMinimized() and native_hidden(self):
             self.hide()
         if self.isMinimized():
@@ -163,6 +175,7 @@ class Window(DesktopUI, QMainWindow):
         # QApplication.quit() sends Close events too. Explicit exit must bypass
         # the user preference, or Qt cancels quitting after the tray is hidden.
         if self.shutting_down: event.accept(); return
+        self.trace("close-request")
         if self.preferences["close_action"] == "quit": self.quit(); event.accept(); return
         event.ignore()
         if self.preferences["close_action"] == "tray" and self.tray.isVisible():
@@ -247,6 +260,7 @@ class Window(DesktopUI, QMainWindow):
             self.host_error.setText("العنوان غير صالح. اختر IPv4 محليًا، مثل 192.168.1.20.")
             self.navigate(3); self.host.setFocus(); return
         self.stop(); epoch = self.epoch; self.start_pending = True; identity = self.identity
+        self.trace("network-start")
         self.status.setText("جاري بدء الاتصال المحلي…"); self.refresh()
         def create(): return ClipServer(identity, self.store, host)
         future = self.network_executor.submit(create)
@@ -277,8 +291,10 @@ class Window(DesktopUI, QMainWindow):
             return
         self.start_pending = False
         if error:
+            self.trace("network-unavailable")
             self.reveal_pairing = False; self.status.setText(error); self.host_error.setText(error); self.refresh(); return
         self.server = server; self.allow_capture = True; self.preferences["host"] = host
+        self.trace("network-ready")
         self.persist_preferences(); self.status.setText("جاهز لصورة جديدة. الربط محفوظ؛ امسح QR عند أول استخدام.")
         self.host_error.setText("عنوان محلي صالح؛ الاتصال يعمل.")
         self.show_qr.setChecked(self.reveal_pairing); self.reveal_pairing = False; self.display_qr(); self.refresh()
@@ -519,6 +535,18 @@ class Window(DesktopUI, QMainWindow):
                     if entry.data(Qt.ItemDataRole.UserRole)==self.selected: target.setCurrentItem(entry); break
                 target.blockSignals(False)
 
+    @Slot()
+    def refresh_tick(self):
+        # Do not clear canvases, touch the tray or re-layout idle controls twice
+        # per second. Still poll live receipts, expiration and peer changes.
+        if self.shutting_down:
+            return
+        if not self.last_ids and not self.store.history()["items"]:
+            peers = self.server.status()["connections"] if self.server else 0
+            if peers == self.last_connections:
+                return
+        self.refresh()
+
     def refresh(self, new_image=False):
         if self.shutting_down: return
         self.store.expire(); items=self.store.history()["items"]; ids=[item["id"] for item in items]
@@ -543,6 +571,7 @@ class Window(DesktopUI, QMainWindow):
         if state.get("connections",0)==0:
             self.transfer_path.success=False
         if changed: self.rebuild_history(); self.last_ids=ids
+        self.last_connections = state.get("connections", 0)
         self.refresh_presentation(state); self.render_selected(new_image)
 
     def diagnose(self):
@@ -553,6 +582,11 @@ class Window(DesktopUI, QMainWindow):
             text+="الاتصال بالهاتف مؤكد." if count else "تحقق من نفس الشبكة، صلاحية Local Network وجدار حماية Windows. لا يمكن تحديد سبب المنع بدقة هنا."
         QMessageBox.information(self,"حالة الاتصال",text)
 
+    def open_diagnostics(self):
+        folder = settings.settings_path().parent
+        if not folder.is_dir() or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
+            self.settings_note.setText("افتح مجلد MrALWClip داخل LocalAppData لعرض سجلات التشغيل.")
+
     def open_updates(self): QDesktopServices.openUrl(QUrl(BUILD_URL))
 
     def resizeEvent(self, event):
@@ -560,11 +594,13 @@ class Window(DesktopUI, QMainWindow):
         if hasattr(self,"adapt_timer"): self.adapt_timer.start()
 
     def hideEvent(self, event):
+        self.trace("hidden")
         if hasattr(self,"page_animation"): self.settle_motion()
         if hasattr(self,"timer"): self.timer.setInterval(1500)
         super().hideEvent(event)
 
     def showEvent(self, event):
+        self.trace("shown")
         super().showEvent(event)
         if hasattr(self,"timer"): self.timer.setInterval(500)
         if hasattr(self,"adapt_timer"): self.adapt_timer.start()
@@ -573,6 +609,7 @@ class Window(DesktopUI, QMainWindow):
         super().changeEvent(event)
         if not hasattr(self,"timer"): return
         if event.type()==QEvent.Type.WindowStateChange:
+            self.trace("minimized" if self.isMinimized() else "normal")
             if self.isMinimized(): self.settle_motion(); self.timer.setInterval(1500)
             else: self.timer.setInterval(500)
         if event.type()==QEvent.Type.ActivationChange and self.isActiveWindow():
@@ -584,12 +621,14 @@ class Window(DesktopUI, QMainWindow):
                 self.system_palette=QApplication.palette(); self.apply_theme()
 
     def quit(self):
+        self.trace("quit-request")
         self.shutdown()
         QApplication.instance().quit()
 
     def shutdown(self):
         """Idempotent cleanup for explicit exit and Windows/Qt session exit."""
         if self.shutting_down: return
+        self.trace("shutdown")
         self.shutting_down=True; self.timer.stop(); self.adapt_timer.stop(); self.stop(); self.settle_motion(); self.tray.hide()
         if self.viewer is not None: self.viewer.close()
         self.clipboard.dataChanged.disconnect(self.clipboard_changed)

@@ -60,8 +60,7 @@ def main(executable, baseline=None):
         p=subprocess.Popen([str(Path(path).resolve()), *args])
         processes.append(p)
         return p
-    def launch(path=executable, version=settings.VERSION, *args):
-        p=spawn(path, *args)
+    def wait_visible(p, version=settings.VERSION):
         def ready():
             if p.poll() is not None: raise AssertionError('EXE exited before creating its window')
             pid,_,_=guard.lock.getLockInfo()
@@ -70,6 +69,16 @@ def main(executable, baseline=None):
                 if hwnd and user.IsWindowVisible(hwnd): return pid,hwnd
             return None
         pid,hwnd=wait_until(ready); return p,pid,hwnd
+    def launch(path=executable, version=settings.VERSION, *args):
+        return wait_visible(spawn(path, *args), version)
+
+    def diagnostic_launch():
+        p = subprocess.Popen(["cmd.exe", "/D", "/C", "Start-Diagnostic.cmd"],
+                             cwd=Path(executable).resolve().parent, stdin=subprocess.DEVNULL,
+                             env={**os.environ, "CI": "true"})
+        processes.append(p)
+        return wait_visible(p)
+
     def close(p,hwnd):
         assert user.PostMessageW(hwnd,0x0010,0,0)  # WM_CLOSE, persisted X=quit
         assert p.wait(timeout=20)==0
@@ -98,14 +107,22 @@ def main(executable, baseline=None):
                 first, restored=zip(*rows)
                 print(f'TIMINGS {version} launch={median(first):.3f}s restore={median(restored):.3f}s samples={rows}',flush=True)
 
+        journal = settings.settings_path().with_name("startup.log")
+        codes = journal.with_name("exit-code.log")
+        p,pid,hwnd=diagnostic_launch()
+        time.sleep(1)
+        close(p,hwnd)
+        assert "exit=0" in codes.read_bytes().splitlines()[-1].decode("ascii", "ignore")
+        print("Packaged EXE: diagnostic launcher captured a clean exit",flush=True)
         # Include the normal first seconds after startup, absent in quick-exit tests.
         preferences['auto_connect']=True
         settings.save(preferences)
         for cycle in range(3):
             p,pid,hwnd=launch(executable,settings.VERSION,*(['--startup'] if cycle==1 else []))
-            time.sleep(4)
+            time.sleep(14 if cycle == 0 else 5)
             assert p.poll() is None and user.IsWindowVisible(hwnd)
             close(p,hwnd)
+        assert " stable" in journal.read_text(encoding="ascii")
         print('Packaged EXE: three idle starts with auto-connect enabled, including --startup',flush=True)
         preferences['auto_connect']=False
         preferences['start_minimized']=True
@@ -116,6 +133,11 @@ def main(executable, baseline=None):
         pid=guard.lock.getLockInfo()[0]
         hwnd=find_window(pid)
         assert p.poll() is None and (not hwnd or not user.IsWindowVisible(hwnd) or user.IsIconic(hwnd))
+        login=spawn(executable,'--startup')
+        assert login.wait(timeout=20)==0
+        assert p.poll() is None and (not hwnd or not user.IsWindowVisible(hwnd) or user.IsIconic(hwnd))
+        assert " login-duplicate" in journal.read_text(encoding="ascii")
+        print('Packaged EXE: duplicate --startup stayed in the background')
         duplicate=spawn(executable)
         assert duplicate.wait(timeout=20)==0
         hwnd=wait_until(lambda:find_window(pid))
@@ -136,7 +158,7 @@ def main(executable, baseline=None):
         print('Packaged EXE: duplicate launch restored a natively hidden original window')
         close(p,hwnd)
         preferences['close_action']='tray'; settings.save(preferences)
-        p,pid,hwnd=launch()
+        p,pid,hwnd=diagnostic_launch()
         assert user.PostMessageW(hwnd,0x0010,0,0)
         wait_until(lambda:not user.IsWindowVisible(hwnd) or user.IsIconic(hwnd),timeout=3)
         duplicate=subprocess.Popen([str(Path(executable).resolve())]); processes.append(duplicate)
@@ -155,10 +177,29 @@ def main(executable, baseline=None):
             assert kernel.TerminateProcess(handle,17)
             assert kernel.WaitForSingleObject(handle,10000)==0
         finally: kernel.CloseHandle(handle)
-        p.wait(timeout=20)
+        assert p.wait(timeout=20)==17
+        assert codes.read_bytes().splitlines()[-1].endswith(b"exit=17")
+        print('Packaged EXE: diagnostic launcher captured forced termination code 17')
         preferences['close_action']='quit'; settings.save(preferences)
-        p,pid,hwnd=launch(); close(p,hwnd)
-        print('Packaged EXE: forced child termination and stale-lock restart passed')
+        p,pid,hwnd=launch()
+        # Only the one-directory test build is executed here. Its child
+        # must be the process we created, never an unrelated running copy.
+        assert pid == p.pid
+        p.terminate()
+        p.wait(timeout=20)
+        preferences['auto_connect']=True
+        settings.save(preferences)
+        p,pid,hwnd=launch()
+        time.sleep(1)
+        events = journal.read_text(encoding="ascii").rsplit(" owner-", 1)[1]
+        assert " recovery" in events and " network-start" not in events
+        close(p,hwnd)
+        p,pid,hwnd=launch()
+        time.sleep(1)
+        events = journal.read_text(encoding="ascii").rsplit(" owner-", 1)[1]
+        assert " recovery" not in events and settings.load()["auto_connect"]
+        close(p,hwnd)
+        print('Packaged EXE: forced termination, stale-lock recovery and return to normal passed')
     finally:
         for p in processes:
             if p.poll() is None:

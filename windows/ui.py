@@ -6,11 +6,11 @@ from PySide6.QtCore import Qt, QSize, QTimer, QVariantAnimation, QEasingCurve
 from PySide6.QtGui import QPixmap, QIcon, QFont, QPalette
 from PySide6.QtWidgets import (QWidget, QLabel, QVBoxLayout, QHBoxLayout, QGridLayout,
     QScrollArea, QStackedWidget, QComboBox, QLineEdit, QListWidget, QListWidgetItem,
-    QAbstractItemView, QSizePolicy, QGraphicsOpacityEffect, QButtonGroup, QLayout, QMenu)
+    QAbstractItemView, QSizePolicy, QButtonGroup, QLayout, QMenu)
 from design import (COLORS, MOTION, MotionButton, Toggle, ComboBox, Surface, ImageCanvas,
                     TransferPath, PhoneArtwork, PairingArtwork, TransferDelegate, Symbol, stylesheet, palette_tokens, icon)
 from native import accessibility_preferences, apply_chrome
-from motion import NavigationMarker, MotionList, TIMING
+from motion import PageShade, NavigationMarker, MotionList, TIMING
 import settings
 
 PAGES = [("لوحة النقل", "التقط. انقل. أكمل عملك.", "home"),
@@ -105,10 +105,9 @@ class DesktopUI:
         self.quit_button=self.button("خروج كامل",self.quit,symbol="open"); self.quit_button.setProperty("quiet",True)
         footer.addWidget(self.quit_button); self.main_layout.addLayout(footer)
         root.addWidget(main,1); self.setCentralWidget(shell)
-        self.fade_effect=QGraphicsOpacityEffect(self.stack); self.fade_effect.setOpacity(1); self.stack.setGraphicsEffect(self.fade_effect)
+        self.fade_effect = PageShade(self.stack, self)
         self.page_animation=QVariantAnimation(self); self.page_animation.setDuration(MOTION["page"])
         self.page_animation.valueChanged.connect(self.fade_effect.setOpacity); self.page_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
-        # A single graphics effect avoids nested Qt effect paint devices.
         self.settings_fade=self.fade_effect
         self.settings_animation=QVariantAnimation(self); self.settings_animation.setDuration(TIMING['settings'])
         self.settings_animation.setEasingCurve(QEasingCurve.Type.OutCubic); self.settings_animation.valueChanged.connect(self.fade_effect.setOpacity)
@@ -443,12 +442,18 @@ class DesktopUI:
     def adapt_layout(self):
         self.page_title.ensurePolished(); self.page_title.setMinimumHeight(self.page_title.fontMetrics().height()+12)
         compact=self.width()/(self.preferences["text_scale"]/100)<1020
+        stacked=self.width()<1180 or self.preferences["text_scale"]>115
+        layout_key = (compact, stacked, self.preferences["text_scale"], self.preferences["theme"])
+        if getattr(self, "_layout_key", None) == layout_key:
+            if self.show_qr.isChecked():
+                self.display_qr()
+            return
+        self._layout_key = layout_key
         self.sidebar.setFixedWidth(76 if compact else 238)
         for w in (self.brand_name,self.brand_caption,self.side_card,self.side_version): w.setVisible(not compact)
         for _,b,title in self.nav: b.setText("" if compact else title); b.setMinimumHeight(48)
         self.network_badge.setVisible(not compact)
         margins=16 if compact else 28; self.main_layout.setContentsMargins(margins,20,margins,16)
-        stacked=self.width()<1180 or self.preferences["text_scale"]>115
         for w in (self.preview_card,self.right_column,self.recent_card): self.dashboard_grid.removeWidget(w)
         self.dashboard_grid.setColumnStretch(0,3); self.dashboard_grid.setColumnStretch(1,0 if stacked else 2)
         self.dashboard_grid.addWidget(self.preview_card,0,0,1,2 if stacked else 1)

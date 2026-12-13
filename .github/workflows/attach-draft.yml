@@ -47,7 +47,7 @@ jobs:
           [[ "$commit" =~ ^[a-f0-9]{40}$ ]]
           tag=$(gh api "$base/releases/$DRAFT_ID" | jq -er --arg commit "$commit" '
             select(.draft and .target_commitish == $commit and (.assets | length) == 0) | .tag_name')
-          [[ "$tag" =~ ^windows-[0-9]+\.[0-9]+\.[0-9]+-ios-[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$tag" =~ ^windows-[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?-ios-[0-9]+\.[0-9]+\.[0-9]+$ ]]
           echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
           echo "BUILD_SHA=$commit" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -71,12 +71,12 @@ jobs:
         run: |
           set -euo pipefail
           mkdir release
-          for file in windows/MrALWClip.exe ios/MrALWClip-unsigned.ipa windows/dependencies.txt; do
+          for file in windows/MrALWClip-Windows.zip ios/MrALWClip-unsigned.ipa windows/dependencies.txt; do
             [[ -f "$file" && ! -L "$file" && -s "$file" ]]
             cp -- "$file" release/
           done
           cd release
-          sha256sum MrALWClip.exe MrALWClip-unsigned.ipa dependencies.txt > SHA256SUMS.txt
+          sha256sum MrALWClip-Windows.zip MrALWClip-unsigned.ipa dependencies.txt > SHA256SUMS.txt
           echo "$EXPECTED  SHA256SUMS.txt" | sha256sum --check
       - name: إرفاق الملفات دون نشر المسودة أو استبدال أي ملف
         env:
@@ -89,4 +89,4 @@ jobs:
             jq -e --arg tag "$RELEASE_TAG" --arg sha "$BUILD_SHA" '
               .draft and .tag_name == $tag and .target_commitish == $sha and (.assets | length) == 0'
           gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
-            release/MrALWClip.exe release/MrALWClip-unsigned.ipa release/dependencies.txt release/SHA256SUMS.txt
+            release/MrALWClip-Windows.zip release/MrALWClip-unsigned.ipa release/dependencies.txt release/SHA256SUMS.txt

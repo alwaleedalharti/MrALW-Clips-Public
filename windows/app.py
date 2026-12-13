@@ -2,15 +2,15 @@ from __future__ import annotations
 import base64
 import io
 import os
-import socket
 import sys
 import threading
 from datetime import datetime
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
-from PySide6.QtCore import Qt, QTimer, QBuffer, QIODevice, QObject, Signal, QStandardPaths, QEvent, QSize
+from PySide6.QtCore import Qt, QTimer, QBuffer, QIODevice, QObject, Signal, QEvent, QSize
 from PySide6.QtGui import QIcon, QPixmap, QImage, QPainter, QColor, QPen, QFont, QDesktopServices, QKeySequence, QShortcut, QLinearGradient
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import QUrl, Slot
+from PySide6.QtNetwork import QNetworkInterface
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QComboBox, QLineEdit, QTextEdit, QMessageBox, QSystemTrayIcon, QMenu,
     QScrollArea, QDialog, QFileDialog)
@@ -18,10 +18,9 @@ import qrcode
 from core import ClipServer, ImageStore, MAX_IMAGE, MAX_PIXELS, PORT, fingerprint, pairing_text, private_ipv4
 from identity import load_identity
 from ui import DesktopUI
-from native import accessibility_preferences, clipboard_sequence
+from native import accessibility_preferences, clipboard_sequence, native_hidden
 from capture import CaptureCoordinator, prepare_capture
 from design import icon
-from instance import InstanceGuard
 import settings
 
 BUILD_URL = "https://github.com/alwaleedalharti/MrALW-Clips-Public/releases"
@@ -83,7 +82,11 @@ class Window(DesktopUI, QMainWindow):
         self.reveal_pairing = False; self.last_connections = 0; self.qr_key = None; self.qr_source = QPixmap()
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="clip-encode")
         self.network_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="clip-network")
-        self.bridge = Bridge(self); self.bridge.captured.connect(self.capture_finished); self.bridge.started.connect(self.server_started)
+        self.bridge = Bridge(self)
+        # Even a Future that finished before add_done_callback must hand
+        # ownership back through the event loop, never re-enter the caller.
+        self.bridge.captured.connect(self.capture_finished, Qt.ConnectionType.QueuedConnection)
+        self.bridge.started.connect(self.server_started, Qt.ConnectionType.QueuedConnection)
         self.setWindowTitle("MrALW Clip · " + settings.VERSION)
         self.resize(1440, 1000); self.setMinimumSize(820, 620)
         self.setWindowIcon(brand_icon()); self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
@@ -101,16 +104,21 @@ class Window(DesktopUI, QMainWindow):
         QApplication.instance().focusChanged.connect(self.focus_changed)
         self.focus_changed(None, QApplication.focusWidget())
         self.refresh()
-        if self.preferences["auto_connect"] and not preview: QTimer.singleShot(100, self.start)
+        self.auto_start_timer = QTimer(self)
+        self.auto_start_timer.setSingleShot(True)
+        self.auto_start_timer.timeout.connect(self.start)
+        if self.preferences["auto_connect"] and not preview:
+            self.auto_start_timer.start(100)
 
     def focus_changed(self, old, now):
         editing = isinstance(now, (QLineEdit, QTextEdit, QComboBox)) or isinstance(now.parent() if now else None, QComboBox)
         for shortcut in self.image_shortcuts: shortcut.setEnabled(not editing)
 
     def populate_hosts(self):
-        current = self.host.currentText() if self.host.count() else self.preferences["host"]
-        try: hosts = sorted({h for h in socket.gethostbyname_ex(socket.gethostname())[2] if private_ipv4(h)})
-        except OSError: hosts = []
+        current = self.host.currentText().strip() or self.preferences["host"]
+        # Enumerate local interfaces without blocking first paint on DNS.
+        hosts = sorted({address.toString() for address in QNetworkInterface.allAddresses()
+                        if private_ipv4(address.toString())})
         self.host.clear(); self.host.addItems(hosts)
         if current: self.host.setCurrentText(current)
 
@@ -140,8 +148,16 @@ class Window(DesktopUI, QMainWindow):
     def restore_window(self):
         # Native hiding can leave QWidget's visibility flag out of sync. Reset
         # it before showNormal so re-launch actually shows the existing HWND.
-        self.hide()
-        self.showNormal(); self.raise_(); self.activateWindow()
+        if self.shutting_down:
+            return
+        if self.isVisible() and not self.isMinimized() and native_hidden(self):
+            self.hide()
+        if self.isMinimized():
+            self.showNormal()
+        elif not self.isVisible():
+            self.show()
+        self.raise_()
+        self.activateWindow()
 
     def closeEvent(self, event):
         # QApplication.quit() sends Close events too. Explicit exit must bypass
@@ -224,6 +240,7 @@ class Window(DesktopUI, QMainWindow):
         else: self.start()
 
     def start(self):
+        self.auto_start_timer.stop()
         if self.preview_mode or self.shutting_down or self.start_pending: return
         host = self.host.currentText().strip()
         if not private_ipv4(host):
@@ -247,6 +264,7 @@ class Window(DesktopUI, QMainWindow):
                 if server: server.stop()
         future.add_done_callback(completed)
 
+    @Slot(object)
     def server_started(self, result):
         epoch, server, error, host = result
         with self.server_lifecycle:
@@ -272,6 +290,7 @@ class Window(DesktopUI, QMainWindow):
             self.start(); self.reveal_pairing = self.start_pending
 
     def stop(self):
+        self.auto_start_timer.stop()
         with self.server_lifecycle:
             self.allow_capture = False; self.epoch += 1; self.start_pending = False
             server, self.server = self.server, None
@@ -357,6 +376,7 @@ class Window(DesktopUI, QMainWindow):
         self.records[iid] = {"name": "لقطة " + str(self.record_order).zfill(2), "time": datetime.now().strftime("%H:%M:%S"),
             "bytes": len(png), "order": self.record_order, "thumb": pix.scaled(440, 260, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation), "stage": "pending", "acknowledged": False}
 
+    @Slot(object)
     def capture_finished(self, result):
         request, payload, digest = result
         if request is None or request is not self.captures.running:
@@ -443,7 +463,7 @@ class Window(DesktopUI, QMainWindow):
             from design import MotionButton
             b=MotionButton(name,self); b.clicked.connect(action); controls.addWidget(b)
         info = QLabel(f"{pix.width()} × {pix.height()} px"); controls.addWidget(info); layout.addLayout(controls); layout.addWidget(scroll,1)
-        dialog.show(); QTimer.singleShot(0, zoom)
+        dialog.show(); QTimer.singleShot(0, dialog, zoom)
 
     def viewer_closed(self, dialog):
         if self.viewer is dialog: self.viewer = None; self.viewer_id = ""
@@ -579,54 +599,6 @@ class Window(DesktopUI, QMainWindow):
         self.network_executor.shutdown(wait=False,cancel_futures=False)
 
 
-def main():
-    smoke = "--smoke-test" in sys.argv
-    preview = "--preview" in sys.argv or smoke
-    if os.name != "nt" and not preview: raise SystemExit("Windows 10/11 required")
-    app = QApplication(sys.argv); app.setQuitOnLastWindowClosed(False)
-    app.setApplicationName("MrALWClip"); app.setOrganizationName("MrALW")
-    folder = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)
-    os.makedirs(folder, exist_ok=True)
-    guard = InstanceGuard(folder)
-    if not preview and not guard.acquire():
-        if guard.request_activation():
-            return
-        # An exiting owner has no UI loop; let its queued cleanup release the
-        # lock before treating a rapid restart as an unavailable instance.
-        if not guard.acquire(2500):
-            QMessageBox.information(None, "MrALW Clip", guard.failure_message())
-            return
-    window = None
-    try:
-        try: window = Window(preview=preview, preferences=settings.DEFAULTS.copy() if smoke else None)
-        except Exception:
-            if smoke: raise
-            QMessageBox.critical(None, "MrALW Clip", "تعذّر قراءة بيانات الربط. تحقق من صلاحيات مستخدم Windows."); return
-        app.aboutToQuit.connect(window.shutdown)
-        if not preview:
-            try: guard.listen(window)
-            except RuntimeError:
-                QMessageBox.critical(None, "MrALW Clip", "تعذّر إنشاء قناة استعادة نافذة البرنامج. أعد تشغيله."); return
-        window.show()
-        if smoke:
-            smoke_window(app, window)
-            return
-        if "--startup" in sys.argv and window.preferences["start_minimized"]:
-            QTimer.singleShot(300, lambda: None if window.shutting_down else (
-                window.hide() if window.tray.isVisible() else window.showMinimized()))
-        return app.exec()
-    finally:
-        try:
-            if window is not None:
-                window.shutdown()
-                # Keep the lock until queued disposal and any in-flight start/encode
-                # finish. A new process must not race an old listener or identity.
-                window.network_executor.shutdown(wait=True)
-                window.executor.shutdown(wait=True)
-        finally:
-            guard.release()
-
-
 def smoke_window(app, window):
     from visual_assets import ASSETS,phone_pixmap,laptop_pixmap,renderer
     assert phone_pixmap().hasAlphaChannel() and laptop_pixmap().hasAlphaChannel()
@@ -643,4 +615,6 @@ def smoke_window(app, window):
     window.close(); app.processEvents()
     assert not window.timer.isActive() and not window.tray.isVisible() and window.server is None
 
-if __name__ == "__main__": sys.exit(main())
+if __name__ == "__main__":
+    from launcher import main
+    sys.exit(main())

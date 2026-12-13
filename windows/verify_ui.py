@@ -83,6 +83,39 @@ class DesktopChecks(unittest.TestCase):
         self.peers.append(peer); return peer
     def ack(self,peer,iid,stage='received'):
         send_frame(peer,{'type':'ack','id':iid,'stage':stage}); self.assertEqual(read_frame(peer),{'type':'ok'}); self.w.refresh()
+    def test_manual_connection_supersedes_pending_auto_start(self):
+        from concurrent.futures import Future
+        from types import SimpleNamespace
+        w = self.w
+        w.preview_mode = False
+        w.host.setCurrentText('192.168.1.20')
+        server = SimpleNamespace(listener=SimpleNamespace(getsockname=lambda: ('192.168.1.20', 45831)),
+                                 status=lambda *a: {}, stop=lambda: None)
+        ready = Future()
+        ready.set_result(server)
+        with patch.object(w.network_executor, 'submit', return_value=ready) as submit, \
+                patch.object(w, 'persist_preferences', return_value=True):
+            w.auto_start_timer.start(30)
+            QTest.mouseClick(w.start_button, Qt.MouseButton.LeftButton)
+            self.assertTrue(w.start_pending)  # No nested UI callback when already complete.
+            self.assertFalse(w.auto_start_timer.isActive())
+            QTest.qWait(130)
+            self.assertIs(w.server, server)
+            self.assertEqual(submit.call_count, 1)
+
+    def test_host_refresh_preserves_input_and_never_calls_dns(self):
+        self.w.host.setCurrentText('192.168.1.25')
+        with patch('socket.gethostbyname_ex', side_effect=AssertionError('blocking DNS')):
+            self.w.populate_hosts()
+        self.assertEqual(self.w.host.currentText(), '192.168.1.25')
+
+    def test_restore_visible_window_never_hides_or_rebuilds_it(self):
+        with patch.object(self.w, 'hide', wraps=self.w.hide) as hide:
+            for _ in range(5):
+                self.w.restore_window()
+            self.assertEqual(hide.call_count, 0)
+        self.assertTrue(self.w.isVisible())
+
     def test_latin_and_arabic_glyphs_exist_in_real_ui_font(self):
         metrics=QFontMetrics(self.w.page_title.font())
         for letter in 'MrALWمرحبا': self.assertTrue(metrics.inFontUcs4(ord(letter)), 'Missing UI glyph: '+letter)

@@ -33,6 +33,37 @@ def contrast_ink(background, *candidates):
     return QColor(max(candidates,key=lambda c:contrast_ratio(background,c)))
 
 
+class PageShade(QWidget):
+    """Fade a flat overlay, never resample text or render a full Qt subtree."""
+    def __init__(self, stack, owner):
+        super().__init__(stack)
+        self.owner = owner
+        self._opacity = 1.
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.hide()
+
+    def opacity(self):
+        return self._opacity
+
+    def setOpacity(self, opacity):
+        self._opacity = float(opacity)
+        if self._opacity >= 1.:
+            self.hide()
+            return
+        self.setGeometry(self.parentWidget().rect())
+        self.raise_()
+        self.show()
+        self.update()
+
+    def paintEvent(self, event):
+        color = QColor(self.owner.tokens['bg'])
+        color.setAlphaF(1. - self._opacity)
+        with QPainter(self) as painter:
+            painter.fillRect(self.rect(), color)
+
+
 class MotionValue(QObject):
     """Replacing motion starts at its rendered value, including rapid reversal."""
     def __init__(self, widget, owner, initial=0.):

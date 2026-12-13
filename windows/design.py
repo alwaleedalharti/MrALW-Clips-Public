@@ -1,7 +1,7 @@
 """Reusable desktop tokens and native Qt controls. No web rendering engine."""
 from PySide6.QtCore import Qt, QSize, QRectF, QPointF, QVariantAnimation, QEasingCurve
 from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QIcon, QPainterPath, QPalette, QLinearGradient, QRadialGradient
-from PySide6.QtWidgets import QPushButton, QCheckBox, QWidget, QFrame, QComboBox, QStyledItemDelegate, QStyle, QStyleOptionButton, QApplication
+from PySide6.QtWidgets import QPushButton, QCheckBox, QWidget, QFrame, QComboBox, QStyledItemDelegate, QStyle
 from visual_assets import paint_icon, paint_phone, paint_laptop
 from motion import TIMING, MotionValue, Interaction, blend, contrast_ink
 
@@ -96,26 +96,36 @@ class MotionButton(QPushButton):
         if self.hasFocus():
             p.setBrush(Qt.BrushStyle.NoBrush); p.setPen(QPen(QColor(t['accent']),2))
             p.drawRoundedRect(QRectF(self.rect()).adjusted(1,1,-1,-1),9,9)
-        option=QStyleOptionButton(); self.initStyleOption(option)
-        option.state &= ~(QStyle.StateFlag.State_Sunken | QStyle.StateFlag.State_MouseOver | QStyle.StateFlag.State_HasFocus)
-        option.palette.setColor(QPalette.ColorRole.ButtonText,foreground)
-        option.rect=option.rect.adjusted(10,0,-10,0); option.rect.translate(0,round(press))
-        # Native label paint retains mnemonic handling, font and icon semantics.
-        if not nav:
-            QApplication.style().drawControl(QStyle.ControlElement.CE_PushButtonLabel,option,p,self)
-        else:
-            rtl=self.layoutDirection()==Qt.LayoutDirection.RightToLeft
-            content=QRectF(option.rect); size=self.iconSize().width()
-            ix=content.right()-size if rtl else content.left()
-            if not self.text(): ix=content.center().x()-size/2
-            if self.symbol:
-                # Keep SVG recoloring out of animation frames; paint-only text/surface motion.
-                draw_icon(p,self.symbol,QRectF(ix,content.center().y()-size/2,size,size),t['accent'] if self.isChecked() else t['muted'])
-            if self.text():
-                text_rect=content.adjusted(0 if rtl else size+12,0,-size-12 if rtl else 0,0)
-                p.setFont(self.font()); p.setPen(foreground)
-                p.drawText(text_rect,(Qt.AlignmentFlag.AlignRight if rtl else Qt.AlignmentFlag.AlignLeft)|Qt.AlignmentFlag.AlignVCenter,
-                    self.fontMetrics().elidedText(self.text(),Qt.TextElideMode.ElideRight,int(text_rect.width())))
+        # Paint the label in a fixed coordinate space. A native Windows
+        # label painter can apply a second style transition/pressed offset.
+        p.setFont(self.font())
+        p.setPen(foreground)
+        rtl = self.layoutDirection() == Qt.LayoutDirection.RightToLeft
+        content = self.rect().adjusted(10, 0, -10, 0)
+        size = self.iconSize().width() if self.symbol else 0
+        gap = (12 if nav else 6) if size and self.text() else 0
+        metrics = p.fontMetrics()
+        label = metrics.elidedText(self.text(), Qt.TextElideMode.ElideRight,
+                                   max(0, content.width() - size - gap))
+        if not nav or not label:
+            width = size + gap + metrics.horizontalAdvance(label)
+            margin = max(0, (content.width() - width) // 2)
+            content.adjust(margin, 0, -margin, 0)
+        if size:
+            x = content.right() - size + 1 if rtl else content.left()
+            y = (self.height() - size) // 2
+            if nav:
+                draw_icon(p, self.symbol, QRectF(x, y, size, size),
+                          t['accent'] if self.isChecked() else t['muted'])
+            else:
+                self.icon().paint(p, x, y, size, size, Qt.AlignmentFlag.AlignCenter,
+                                  QIcon.Mode.Normal if enabled else QIcon.Mode.Disabled)
+            content.adjust(0 if rtl else size + gap, 0, -(size + gap) if rtl else 0, 0)
+        if label:
+            align = Qt.AlignmentFlag.AlignRight if rtl else Qt.AlignmentFlag.AlignLeft
+            p.drawText(content, align | Qt.AlignmentFlag.AlignAbsolute |
+                       Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextSingleLine |
+                       Qt.TextFlag.TextShowMnemonic, label)
         p.end()
     def recolor(self):
         if self.symbol: self.setIcon(icon(self.symbol,self.owner.tokens["on_primary"] if self.property("primary") else self.owner.tokens["accent"] if self.isChecked() else self.owner.tokens["muted"]))
@@ -403,22 +413,14 @@ def stylesheet(t, pt):
     QFrame#surface {{ background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {t['surface']},stop:1 {t['bg']}); border:1px solid {t['border']}; border-radius:12px; }}
     QFrame#surface[elevated="true"] {{ background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {t['elevated']},stop:1 {t['surface']}); }}
     QPushButton {{ background:{t['elevated']}; border:1px solid {t['control']}; border-radius:9px; padding:8px 12px; }}
-    QPushButton:hover {{ background:{t['tint']}; }}
-    QPushButton:pressed {{ background:{t['border']}; }}
-    QPushButton:focus {{ border:2px solid {t['accent']}; padding:7px 11px; }}
     QPushButton[primary="true"] {{ background:{t['primary']}; color:{t['on_primary']}; border-color:{t['primary']}; font-weight:600; }}
-    QPushButton[primary="true"]:pressed {{ border-color:{t['text']}; }}
     QPushButton[nav="true"] {{ background:transparent; border:1px solid transparent; text-align:right; padding:12px; font-weight:500; }}
-    QPushButton[nav="true"]:checked {{ background:{t['elevated']}; color:{t['accent']}; border-right:3px solid {t['accent']}; }}
-    QPushButton[nav="true"]:focus {{ border:2px solid {t['accent']}; }}
     QPushButton[danger="true"] {{ color:{t['danger']}; }}
     QPushButton[quiet="true"] {{ background:transparent; border:1px solid {t['border']}; }}
     QPushButton[settingnav="true"] {{ background:transparent; text-align:right; border:1px solid transparent; padding:12px; }}
-    QPushButton[settingnav="true"]:checked {{ background:{t['elevated']}; color:{t['accent']}; border-right:3px solid {t['accent']}; }}
-    QPushButton[settingnav="true"]:focus {{ border:2px solid {t['accent']}; }}
     QPushButton:disabled {{ color:{t['muted']}; background:{t['surface']}; border-color:{t['border']}; }}
     QComboBox, QLineEdit {{ background:{t['surface']}; border:1px solid {t['control']}; border-radius:8px; padding:8px 10px; min-height:22px; selection-background-color:{t['accent']}; selection-color:{t['on_accent']}; }}
-    QComboBox:focus, QLineEdit:focus {{ border:2px solid {t['accent']}; padding:7px 9px; }}
+    QComboBox:focus, QLineEdit:focus {{ border-color:{t['accent']}; }}
     QComboBox::drop-down {{ border:0; width:24px; }}
     QComboBox::down-arrow {{ image:none; width:0; height:0; }}
     QComboBox QAbstractItemView {{ background:{t['surface']}; color:{t['text']}; selection-background-color:{t['tint']}; selection-color:{t['text']}; }}

@@ -14,7 +14,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   windows:
-    if: github.ref == 'refs/heads/main' && (inputs.platform == 'windows' || inputs.platform == 'all' || inputs.platform == 'release')
+    if: >-
+      (github.ref == 'refs/heads/main' && (inputs.platform == 'windows' || inputs.platform == 'all' || inputs.platform == 'release')) ||
+      (github.ref == 'refs/heads/windows/startup-fixes-0351' && inputs.platform == 'windows')
     timeout-minutes: 30
     runs-on: windows-latest
     steps:
@@ -31,7 +33,7 @@ jobs:
       - name: Desktop UI smoke test
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python windows/app.py --smoke-test
+        run: python windows/launcher.py --smoke-test
       - name: Real process exit, restart, crash recovery and window activation
         env:
           QT_QPA_PLATFORM: windows
@@ -44,26 +46,48 @@ jobs:
         env:
           QT_QPA_PLATFORM: windows
         run: python windows/verify_motion.py --output windows/build/previews/micro-interactions
+      - name: Build comparison EXE from the original 0.3.5 source
+        if: github.ref == 'refs/heads/windows/startup-fixes-0351'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: 6217b5d797643df101f2c5457d534c18a0d061dc
+          path: baseline
+      - name: Package comparison EXE
+        if: github.ref == 'refs/heads/windows/startup-fixes-0351'
+        working-directory: baseline/windows
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python build_assets.py
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name MrALWClip --icon app.ico --add-data "assets;assets" app.py
       - name: Generate application icon
         working-directory: windows
         env:
           QT_QPA_PLATFORM: offscreen
         run: python build_assets.py
-      - name: Bundle Windows executable
+      - name: Bundle fast-start Windows application directory
         working-directory: windows
-        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name MrALWClip --icon app.ico --add-data "assets;assets" app.py
+        run: python -m PyInstaller --noconfirm --clean --onedir --windowed --name MrALWClip --icon app.ico --add-data "assets;assets" launcher.py
+      - name: Archive before running the application
+        working-directory: windows/dist
+        run: python -m zipfile -c MrALWClip-Windows.zip MrALWClip
       - name: Packaged executable smoke test
         shell: pwsh
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          $p = Start-Process windows/dist/MrALWClip.exe -ArgumentList "--smoke-test" -PassThru
+          $p = Start-Process windows/dist/MrALWClip/MrALWClip.exe -ArgumentList "--smoke-test" -PassThru
           if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "EXE startup timed out" }
           if ($p.ExitCode -ne 0) { throw "EXE startup failed: $($p.ExitCode)" }
       - name: Packaged Windows lifecycle acceptance
         env:
           QT_QPA_PLATFORM: windows
-        run: python windows/verify_packaged.py windows/dist/MrALWClip.exe
+        run: |
+          $compare = @()
+          if (Test-Path baseline/windows/dist/MrALWClip.exe) { $compare += 'baseline/windows/dist/MrALWClip.exe' }
+          python windows/verify_packaged.py windows/dist/MrALWClip/MrALWClip.exe @compare
       - name: Record resolved dependencies
         run: python -m pip freeze > windows/dist/dependencies.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -72,8 +96,37 @@ jobs:
           if-no-files-found: error
           retention-days: 3
           path: |
-            windows/dist/MrALWClip.exe
+            windows/dist/MrALWClip-Windows.zip
             windows/dist/dependencies.txt
+  windows-draft:
+    if: >-
+      github.repository == 'alwaleedalharti/MrALW-Clips-Public' &&
+      github.ref == 'refs/heads/windows/startup-fixes-0351' && inputs.platform == 'windows'
+    needs: windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: MrALWClip-Windows
+          digest-mismatch: error
+      - name: إنشاء مسودة اختبار Windows دون نشرها
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          unzip -tq MrALWClip-Windows.zip
+          unzip -Z1 MrALWClip-Windows.zip | grep -Fx 'MrALWClip/MrALWClip.exe'
+          sha256sum MrALWClip-Windows.zip dependencies.txt > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release create "windows-0.3.5.1-test-$GITHUB_RUN_ID" --draft --prerelease \
+            --target "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" \
+            --title 'MrALW Clip · Windows 0.3.5.1 · نسخة اختبار' \
+            --notes 'اختر خروج كامل من النسخة السابقة. فك الضغط كاملًا في مجلد ثابت وشغّل MrALWClip.exe بجوار _internal. لا تنقل الملف التنفيذي وحده. أعد حفظ إعداد بدء التشغيل لتحديث المسار. تطبيق iPhone لم يتغير.' \
+            MrALWClip-Windows.zip dependencies.txt SHA256SUMS.txt
   ios:
     if: github.ref == 'refs/heads/main' && (inputs.platform == 'ios' || inputs.platform == 'all' || inputs.platform == 'release')
     timeout-minutes: 40
@@ -132,11 +185,14 @@ jobs:
           module = ast.parse(P('windows/settings.py').read_text())
           win = next(ast.literal_eval(n.value) for n in module.body if isinstance(n, ast.Assign)
                      and any(getattr(t, 'id', '') == 'VERSION' for t in n.targets))
-          exe = P('bundles/windows/MrALWClip.exe')
+          desktop = P('bundles/windows/MrALWClip-Windows.zip')
           ipa = P('bundles/ios/MrALWClip-unsigned.ipa')
-          with exe.open('rb') as binary:
-              if binary.read(2) != b'MZ':
-                  raise ValueError('Invalid EXE')
+          with zipfile.ZipFile(desktop) as archive:
+              if archive.testzip() is not None or not any(p.startswith('MrALWClip/_internal/') for p in archive.namelist()):
+                  raise ValueError('Invalid portable Windows folder')
+              with archive.open('MrALWClip/MrALWClip.exe') as binary:
+                  if binary.read(2) != b'MZ':
+                      raise ValueError('Invalid EXE')
           with zipfile.ZipFile(ipa) as archive:
               if archive.testzip() is not None:
                   raise ValueError('Invalid IPA')
@@ -144,12 +200,12 @@ jobs:
               if info['CFBundleIdentifier'] != 'com.mralw.clip':
                   raise ValueError('Unexpected bundle')
               ios = info['CFBundleShortVersionString']
-          if not all(re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', v) for v in (win, ios)):
+          if not all(re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?', v) for v in (win, ios)):
               raise ValueError('Invalid version')
           folder = P('release')
           folder.mkdir()
           with (folder / 'SHA256SUMS.txt').open('w') as sums:
-              for path in [exe, ipa, P('bundles/windows/dependencies.txt')]:
+              for path in [desktop, ipa, P('bundles/windows/dependencies.txt')]:
                   dest = folder / path.name
                   shutil.copyfile(path, dest)
                   with dest.open('rb') as src:
@@ -167,4 +223,4 @@ jobs:
           (cd release && sha256sum --check SHA256SUMS.txt)
           gh release create "$RELEASE_TAG" release/* --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --title "$RELEASE_TITLE" --latest \
-            --notes 'Windows 64-bit • حمّل MrALWClip.exe وضعه في مجلد ثابت. من الإعدادات ← التشغيل والخلفية اختر تسجيل التطبيق في بدء التشغيل ثم احفظ. iPhone • حمّل MrALWClip-unsigned.ipa ووقّعه قبل التثبيت. ملفات Source code للمطورين فقط.'
+            --notes 'Windows 64-bit • فك ضغط MrALWClip-Windows.zip كاملًا في مجلد ثابت ثم شغّل MrALWClip.exe. من الإعدادات ← التشغيل والخلفية اختر تسجيل التطبيق في بدء التشغيل ثم احفظ. iPhone • حمّل MrALWClip-unsigned.ipa ووقّعه قبل التثبيت. ملفات Source code للمطورين فقط.'

@@ -67,6 +67,44 @@ class MotionChecks(unittest.TestCase):
         QTest.mouseMove(self.b,QPoint(-12,24)); QTest.qWait(180)
     def tearDown(self): dispose(self.w)
 
+    def test_arabic_label_pixels_stay_fixed_through_hover_press_and_focus(self):
+        # Widget geometry alone does not catch glyph movement inside a button.
+        self.b.setProperty('primary', True)
+        self.b.setText('إرسال صورة الحافظة')
+        self.b.recolor()
+        self.b.resize(300, 52)
+        for direction in (Qt.LayoutDirection.RightToLeft, Qt.LayoutDirection.LeftToRight):
+            self.b.setLayoutDirection(direction)
+            bounds = []
+            for hover, press in ((0, 0), (.4, 0), (1, 0), (1, .4), (1, .8), (1, 1), (0, 0)):
+                if press:
+                    self.b.setFocus()
+                else:
+                    self.b.clearFocus()
+                self.b.setDown(bool(press))
+                self.b.interaction.hover.snap(hover)
+                self.b.interaction.press.snap(press)
+                img = self.b.grab().toImage()
+                inset = round(7 * img.devicePixelRatio())
+                ink = [(x,y) for y in range(inset, img.height()-inset)
+                       for x in range(inset, img.width()-inset)
+                       if img.pixelColor(x, y).red() > 195]
+                self.assertGreater(len(ink), 20)
+                xs, ys = zip(*ink)
+                bounds.append((min(xs), min(ys), max(xs), max(ys)))
+            self.assertEqual(len(set(bounds)), 1, bounds)
+
+    def test_rapid_actual_clicks_during_page_changes(self):
+        self.assertIsNone(self.w.stack.graphicsEffect())
+        for _ in range(5):
+            for index, b, _ in self.w.nav:
+                QTest.mouseMove(b, b.rect().center())
+                QTest.mouseClick(b, Qt.MouseButton.LeftButton)
+                QTest.qWait(12)
+                self.assertEqual(self.w.stack.currentIndex(), index)
+        wait_finished(self.w.page_animation)
+        self.assertFalse(self.w.fade_effect.isVisible())
+
     def test_hover_reverses_from_current_rendered_state_without_layout_change(self):
         geometry=self.b.geometry()
         QTest.mouseMove(self.b,self.b.rect().center())

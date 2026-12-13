@@ -50,3 +50,12 @@ def clipboard_sequence():
         return ctypes.windll.user32.GetClipboardSequenceNumber() & 0xffffffff
     except (OSError, AttributeError):
         return 0
+
+
+def native_hidden(window):
+    if os.name != "nt":
+        return False
+    visible = ctypes.windll.user32.IsWindowVisible
+    visible.argtypes = [wintypes.HWND]
+    visible.restype = wintypes.BOOL
+    return not visible(int(window.winId()))

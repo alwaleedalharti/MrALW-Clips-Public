@@ -13,14 +13,16 @@ try {
     & .\.venv\Scripts\python.exe verify_motion.py --output build/previews/micro-interactions
     if ($LASTEXITCODE -ne 0) { throw 'Motion interaction checks failed.' }
     $env:QT_QPA_PLATFORM = 'offscreen'
-    & .\.venv\Scripts\python.exe app.py --smoke-test
+    & .\.venv\Scripts\python.exe launcher.py --smoke-test
     if ($LASTEXITCODE -ne 0) { throw 'Desktop smoke check failed.' }
     & .\.venv\Scripts\python.exe build_assets.py
     if ($LASTEXITCODE -ne 0) { throw 'Icon generation failed.' }
-    & .\.venv\Scripts\python.exe -m PyInstaller --noconfirm --clean --onefile --windowed --name MrALWClip --icon app.ico --add-data "assets;assets" app.py
+    & .\.venv\Scripts\python.exe -m PyInstaller --noconfirm --clean --onedir --windowed --name MrALWClip --icon app.ico --add-data "assets;assets" launcher.py
     if ($LASTEXITCODE -ne 0) { throw 'EXE build failed.' }
     & .\.venv\Scripts\python.exe -m pip freeze | Set-Content dist\dependencies.txt
-    Write-Host 'Built: windows\dist\MrALWClip.exe'
+    & .\.venv\Scripts\python.exe -m zipfile -c dist\MrALWClip-Windows.zip dist\MrALWClip
+    if ($LASTEXITCODE -ne 0) { throw 'Packaging failed.' }
+    Write-Host 'Built: windows\dist\MrALWClip-Windows.zip'
 } finally {
     Pop-Location
 }

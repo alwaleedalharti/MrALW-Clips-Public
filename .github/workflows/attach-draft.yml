@@ -1,0 +1,92 @@
+name: إرفاق ملفات بناء ناجح بمسودة إصدار
+on:
+  workflow_dispatch:
+    inputs:
+      build_id:
+        description: "رقم تشغيل Build MrALW Clip الناجح"
+        type: string
+        required: true
+      draft_id:
+        description: "رقم مسودة الإصدار المطابقة"
+        type: string
+        required: true
+      sums_sha256:
+        description: "بصمة SHA256SUMS.txt المعتمدة بعد فحص الملفات"
+        type: string
+        required: true
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: attach-draft-${{ inputs.draft_id }}
+  cancel-in-progress: false
+jobs:
+  attach:
+    if: github.ref == 'refs/heads/main' && github.repository == 'alwaleedalharti/MrALW-Clips-Public'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: التحقق من مصدر البناء وتطابق المسودة
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_ID: ${{ inputs.build_id }}
+          DRAFT_ID: ${{ inputs.draft_id }}
+          EXPECTED: ${{ inputs.sums_sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$BUILD_ID" =~ ^[0-9]+$ && "$DRAFT_ID" =~ ^[0-9]+$ && "$EXPECTED" =~ ^[a-f0-9]{64}$ ]]
+          base="repos/$GITHUB_REPOSITORY"
+          commit=$(gh api "$base/actions/runs/$BUILD_ID" | jq -er --arg repo "$GITHUB_REPOSITORY" '
+            select(.path == ".github/workflows/build.yml" and .conclusion == "success" and
+                   .event == "workflow_dispatch" and .head_branch == "main" and
+                   .head_repository.full_name == $repo) | .head_sha')
+          [[ "$commit" =~ ^[a-f0-9]{40}$ ]]
+          tag=$(gh api "$base/releases/$DRAFT_ID" | jq -er --arg commit "$commit" '
+            select(.draft and .target_commitish == $commit and (.assets | length) == 0) | .tag_name')
+          [[ "$tag" =~ ^windows-[0-9]+\.[0-9]+\.[0-9]+-ios-[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
+          echo "BUILD_SHA=$commit" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: MrALWClip-Windows
+          path: windows
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.build_id }}
+          digest-mismatch: error
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: MrALWClip-iOS-unsigned
+          path: ios
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.build_id }}
+          digest-mismatch: error
+      - name: مطابقة بصمات الملفات المحددة فقط
+        env:
+          EXPECTED: ${{ inputs.sums_sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir release
+          for file in windows/MrALWClip.exe ios/MrALWClip-unsigned.ipa windows/dependencies.txt; do
+            [[ -f "$file" && ! -L "$file" && -s "$file" ]]
+            cp -- "$file" release/
+          done
+          cd release
+          sha256sum MrALWClip.exe MrALWClip-unsigned.ipa dependencies.txt > SHA256SUMS.txt
+          echo "$EXPECTED  SHA256SUMS.txt" | sha256sum --check
+      - name: إرفاق الملفات دون نشر المسودة أو استبدال أي ملف
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRAFT_ID: ${{ inputs.draft_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/releases/$DRAFT_ID" |
+            jq -e --arg tag "$RELEASE_TAG" --arg sha "$BUILD_SHA" '
+              .draft and .tag_name == $tag and .target_commitish == $sha and (.assets | length) == 0'
+          gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            release/MrALWClip.exe release/MrALWClip-unsigned.ipa release/dependencies.txt release/SHA256SUMS.txt

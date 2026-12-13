@@ -40,7 +40,7 @@
 
 ### للمشرفين
 
-في فرع الاختبار `windows/startup-fixes-0351` فقط، يبني خيار `windows` نسخة مقارنة من `0.3.5` وينشئ مسودة اختبار بعد نجاح الفحوص.
+في فرع الاختبار `windows/startup-fixes-0351` فقط، يبني خيار `windows` نسخة مقارنة من `0.3.5` للمقارنة مع ملف التطبيق الجديد. بعد إنشاء مسودة فارغة مرتبطة بنفس commit باسم `windows-0.3.5.1-test-<run_id>`، استخدم `windows-draft` مع رقم تشغيل البناء وبصمة ZIP لإرفاق الملفات دون نشرها.
 
 من [Build MrALW Clip](https://github.com/alwaleedalharti/MrALW-Clips-Public/actions/workflows/build.yml) اختر **Run workflow** على الفرع `main`. يبني `windows` أو `ios` منصة واحدة، ويختبر `all` المنصتين دون نشر إصدار. تُحفظ مخرجات البناء في Artifacts لثلاثة أيام. لتكرار اختبار النقر المبكر وثبات النص العربي على خمسة مستويات لتكبير العرض، اختر `startup-tests` أو شغّل `python windows/verify_startup.py` على جهاز اختبار.
 

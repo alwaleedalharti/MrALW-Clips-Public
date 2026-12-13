@@ -6,7 +6,15 @@ on:
         description: "اختر المنصة. release يبني النسختين وينشرهما في Releases بعد نجاح الفحوص."
         type: choice
         default: windows
-        options: [windows, ios, all, release, startup-tests]
+        options: [windows, ios, all, release, startup-tests, windows-draft]
+      build_id:
+        description: "رقم تشغيل بناء Windows لإرفاقه بمسودة الاختبار الموجودة"
+        type: string
+        required: false
+      zip_sha256:
+        description: "بصمة ملف ZIP المعتمدة، عند إرفاق مسودة فقط"
+        type: string
+        required: false
 permissions:
   contents: read
 concurrency:
@@ -119,32 +127,51 @@ jobs:
   windows-draft:
     if: >-
       github.repository == 'alwaleedalharti/MrALW-Clips-Public' &&
-      github.ref == 'refs/heads/windows/startup-fixes-0351' && inputs.platform == 'windows'
-    needs: windows
+      github.ref == 'refs/heads/windows/startup-fixes-0351' && inputs.platform == 'windows-draft'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
+      actions: read
       contents: write
     steps:
+      - name: التحقق من نجاح مهمة Windows على فرع الاختبار
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD: ${{ inputs.build_id }}
+          EXPECTED: ${{ inputs.zip_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$BUILD" =~ ^[0-9]+$ && "$EXPECTED" =~ ^[0-9a-f]{64}$ ]]
+          base="repos/$GITHUB_REPOSITORY/actions/runs/$BUILD"
+          sha=$(gh api "$base" | jq -er --arg repo "$GITHUB_REPOSITORY" --arg branch "$GITHUB_REF_NAME" '
+            select(.event == "workflow_dispatch" and .path == ".github/workflows/build.yml" and
+                   .head_repository.full_name == $repo and .head_branch == $branch) | .head_sha')
+          [[ "$sha" =~ ^[a-f0-9]{40}$ ]]
+          gh api "$base/jobs" | jq -e --arg sha "$sha" '
+            any(.jobs[]; .name == "windows" and .head_sha == $sha and .conclusion == "success")'
+          echo "BUILD_SHA=$sha" >> "$GITHUB_ENV"
+          echo "TAG=windows-0.3.5.1-test-$BUILD" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: MrALWClip-Windows
           digest-mismatch: error
-      - name: إنشاء مسودة اختبار Windows دون نشرها
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.build_id }}
+      - name: إرفاق الحزمة المطابقة بالمسودة الفارغة فقط
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ inputs.zip_sha256 }}
         run: |
           set -euo pipefail
+          echo "$EXPECTED  MrALWClip-Windows.zip" | sha256sum --check
           unzip -tq MrALWClip-Windows.zip
           unzip -Z1 MrALWClip-Windows.zip | grep -Fx 'MrALWClip/MrALWClip.exe'
           sha256sum MrALWClip-Windows.zip dependencies.txt > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-          gh release create "windows-0.3.5.1-test-$GITHUB_RUN_ID" --draft --prerelease \
-            --target "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" \
-            --title 'MrALW Clip · Windows 0.3.5.1 · نسخة اختبار' \
-            --notes 'اختر خروج كامل من النسخة السابقة. فك الضغط كاملًا في مجلد ثابت وشغّل MrALWClip.exe بجوار _internal. لا تنقل الملف التنفيذي وحده. أعد حفظ إعداد بدء التشغيل لتحديث المسار. تطبيق iPhone لم يتغير.' \
-            MrALWClip-Windows.zip dependencies.txt SHA256SUMS.txt
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,targetCommitish,assets |
+            jq -e --arg sha "$BUILD_SHA" '.isDraft and .targetCommitish == $sha and (.assets | length) == 0'
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" MrALWClip-Windows.zip dependencies.txt SHA256SUMS.txt
   ios:
     if: github.ref == 'refs/heads/main' && (inputs.platform == 'ios' || inputs.platform == 'all' || inputs.platform == 'release')
     timeout-minutes: 40

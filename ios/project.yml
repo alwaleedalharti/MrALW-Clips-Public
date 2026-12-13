@@ -1,0 +1,73 @@
+name: MrALWClip
+options:
+  deploymentTarget:
+    iOS: "16.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    SWIFT_STRICT_CONCURRENCY: minimal
+    CODE_SIGNING_ALLOWED: "NO"
+    ENABLE_USER_SCRIPT_SANDBOXING: "YES"
+targets:
+  MrALWClip:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: MrALWClip
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mralw.clip
+        PRODUCT_NAME: MrALWClip
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: "NO"
+    info:
+      path: GeneratedInfo.plist
+      properties:
+        CFBundleDisplayName: MrALW Clip
+        CFBundleShortVersionString: "0.2.2"
+        CFBundleVersion: "4"
+        NSCameraUsageDescription: لمسح رمز QR وربط الكمبيوتر فقط.
+        NSLocalNetworkUsageDescription: لاستقبال صور الحافظة مباشرة من كمبيوترك على الشبكة المحلية.
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+  MrALWClipTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: MrALWClipTests
+    dependencies:
+      - target: MrALWClip
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mralw.clip.tests
+        GENERATE_INFOPLIST_FILE: "YES"
+  MrALWClipUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: MrALWClipUITests
+    dependencies:
+      - target: MrALWClip
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mralw.clip.uitests
+        GENERATE_INFOPLIST_FILE: "YES"
+schemes:
+  MrALWClip:
+    build:
+      targets:
+        MrALWClip: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - MrALWClipTests
+        - MrALWClipUITests
+      deleteScreenshotsWhenEachTestSucceeds: false
+    archive:
+      config: Release

@@ -1,0 +1,6 @@
+# Build resolves current compatible releases. Record pip freeze for each build.
+cryptography>=46,<52
+Pillow>=12,<13
+qrcode==8.2
+
+PySide6-Essentials>=6.8,<6.11

@@ -42,7 +42,7 @@
 
 في فرع الاختبار `windows/startup-fixes-0351` فقط، يبني خيار `windows` نسخة مقارنة من `0.3.5` وينشئ مسودة اختبار بعد نجاح الفحوص.
 
-من [Build MrALW Clip](https://github.com/alwaleedalharti/MrALW-Clips-Public/actions/workflows/build.yml) اختر **Run workflow** على الفرع `main`. يبني `windows` أو `ios` منصة واحدة، ويختبر `all` المنصتين دون نشر إصدار. تُحفظ مخرجات البناء في Artifacts لثلاثة أيام.
+من [Build MrALW Clip](https://github.com/alwaleedalharti/MrALW-Clips-Public/actions/workflows/build.yml) اختر **Run workflow** على الفرع `main`. يبني `windows` أو `ios` منصة واحدة، ويختبر `all` المنصتين دون نشر إصدار. تُحفظ مخرجات البناء في Artifacts لثلاثة أيام. لتكرار اختبار النقر المبكر وثبات النص العربي على خمسة مستويات لتكبير العرض، اختر `startup-tests` أو شغّل `python windows/verify_startup.py` على جهاز اختبار.
 
 اختيار `release` ينشر إصدارًا عامًا بعد نجاح المنصتين وفحوص الملفات. راجع الإصدارات وحدّث بيان البصمات بعد تجهيز الملفات للتثبيت في Git. نفّذ الأوامر التالية من جذر المشروع في Bash مع GNU coreutils، مع التأكد من أن الملفات المتتبعة تطابق النسخة المراد نشرها.
 

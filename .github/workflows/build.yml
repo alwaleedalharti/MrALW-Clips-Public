@@ -6,13 +6,31 @@ on:
         description: "اختر المنصة. release يبني النسختين وينشرهما في Releases بعد نجاح الفحوص."
         type: choice
         default: windows
-        options: [windows, ios, all, release]
+        options: [windows, ios, all, release, startup-tests]
 permissions:
   contents: read
 concurrency:
   group: public-build-${{ inputs.platform }}
   cancel-in-progress: false
 jobs:
+  startup-tests:
+    if: >-
+      inputs.platform == 'startup-tests' &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/windows/startup-fixes-0351')
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r windows/requirements.txt
+      - name: Exercise startup, rapid navigation and Arabic labels at five display scales
+        env:
+          QT_QPA_PLATFORM: windows
+        run: python windows/verify_startup.py
   windows:
     if: >-
       (github.ref == 'refs/heads/main' && (inputs.platform == 'windows' || inputs.platform == 'all' || inputs.platform == 'release')) ||

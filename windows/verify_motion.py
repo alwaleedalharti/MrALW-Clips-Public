@@ -75,7 +75,7 @@ class MotionChecks(unittest.TestCase):
         self.b.resize(300, 52)
         for direction in (Qt.LayoutDirection.RightToLeft, Qt.LayoutDirection.LeftToRight):
             self.b.setLayoutDirection(direction)
-            bounds = []
+            reference = None
             for hover, press in ((0, 0), (.4, 0), (1, 0), (1, .4), (1, .8), (1, 1), (0, 0)):
                 if press:
                     self.b.setFocus()
@@ -86,13 +86,21 @@ class MotionChecks(unittest.TestCase):
                 self.b.interaction.press.snap(press)
                 img = self.b.grab().toImage()
                 inset = round(7 * img.devicePixelRatio())
-                ink = [(x,y) for y in range(inset, img.height()-inset)
-                       for x in range(inset, img.width()-inset)
-                       if img.pixelColor(x, y).red() > 195]
-                self.assertGreater(len(ink), 20)
-                xs, ys = zip(*ink)
-                bounds.append((min(xs), min(ys), max(xs), max(ys)))
-            self.assertEqual(len(set(bounds)), 1, bounds)
+                # Recover coverage, not the thresholded colour: a stationary
+                # antialiased edge blends with the animated background at 125% DPI.
+                coverage = []
+                for y in range(inset, img.height() - inset):
+                    background = img.pixelColor(inset + 3, y).red()
+                    for x in range(inset, img.width() - inset):
+                        red = img.pixelColor(x, y).red()
+                        coverage.append((red - background) / (255 - background))
+                self.assertGreater(sum(coverage), 20)
+                if reference is None:
+                    reference = coverage
+                else:
+                    self.assertEqual(len(reference), len(coverage))
+                    delta = sum(abs(a - b) for a, b in zip(reference, coverage))
+                    self.assertLess(delta / sum(reference), .025)
 
     def test_rapid_actual_clicks_during_page_changes(self):
         self.assertIsNone(self.w.stack.graphicsEffect())

@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from dataclasses import dataclass
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -118,6 +119,23 @@ def send_frame(stream, payload: dict) -> None:
     stream.sendall(struct.pack("!I", len(data)) + data)
 
 
+@dataclass(frozen=True)
+class PreparedImage:
+    """Validated wire representation, prepared before the store lock is held."""
+    encoded: str
+    width: int
+    height: int
+    size: int
+
+    @classmethod
+    def from_png(cls, png, width, height):
+        if not png.startswith(b"\x89PNG\r\n\x1a\n") or len(png) > MAX_IMAGE:
+            raise ValueError("PNG is invalid or larger than 8 MiB")
+        if width <= 0 or height <= 0 or width * height > MAX_PIXELS:
+            raise ValueError("Image exceeds 16 million pixels")
+        return cls(base64.b64encode(png).decode("ascii"), width, height, len(png))
+
+
 class ImageStore:
     """Bounded, monotonic, in-memory history. Legacy get always returns latest."""
     def __init__(self, clock=time.monotonic, ttl=TTL, capacity=1):
@@ -148,17 +166,15 @@ class ImageStore:
             self.changed.notify_all()
 
     def put(self, png: bytes, width: int, height: int) -> str:
-        if not png.startswith(b"\x89PNG\r\n\x1a\n") or len(png) > MAX_IMAGE:
-            raise ValueError("PNG is invalid or larger than 8 MiB")
-        if width <= 0 or height <= 0 or width * height > MAX_PIXELS:
-            raise ValueError("Image exceeds 16 million pixels")
+        return self.publish(PreparedImage.from_png(png, width, height))
+
+    def publish(self, image: PreparedImage) -> str:
         item_id = secrets.token_hex(16)
         with self.changed:
             self._expire()
             item = {"type": "image", "id": item_id,
-                    "png": base64.b64encode(png).decode("ascii"),
-                    "width": width, "height": height}
-            self.items.append((item, self.clock() + self.ttl, len(png)))
+                    "png": image.encoded, "width": image.width, "height": image.height}
+            self.items.append((item, self.clock() + self.ttl, image.size))
             while len(self.items) > self.capacity or sum(i[2] for i in self.items) > 24 * 1024 * 1024:
                 self.items.pop(0)
             self.changed.notify_all()
@@ -218,14 +234,19 @@ class ImageStore:
                     return {**item, "remaining": max(0, deadline - self.clock())}
             return {"type": "empty"}
 
-    def snapshot(self, since: str, wait=0) -> dict:
+    def snapshot(self, since: str, wait=0, *, stopping=None) -> dict:
         if type(wait) not in (int, float) or not 0 <= wait <= 3:
             raise ValueError("Invalid wait")
         with self.changed:
             self._expire()
-            if wait and self.item is not None and self.item["id"] == since:
-                duration = min(wait, max(0, self.deadline - self.clock()))
-                self.changed.wait(timeout=duration)
+            if wait and not (stopping and stopping.is_set()):
+                # Report removal immediately. A phone already aware of an empty
+                # store can sleep until publication. iOS subtracts request time
+                # from the TTL, so bound the extra idle wait to one second.
+                if self.item is None and not since:
+                    self.changed.wait(timeout=min(wait, 1.0))
+                elif self.item is not None and self.item["id"] == since:
+                    self.changed.wait(timeout=min(wait, max(0, self.deadline - self.clock())))
                 self._expire()
             if self.item is None:
                 return {"type": "empty"}
@@ -316,7 +337,7 @@ class ClipServer:
                     if not isinstance(since, str) or len(since) > 64:
                         raise ValueError("Invalid command")
                     wait = command.get("wait", 0)
-                    send_frame(stream, self.store.snapshot(since, wait))
+                    send_frame(stream, self.store.snapshot(since, wait, stopping=self.stopping))
                 elif modern and kind == "history":
                     send_frame(stream, self.store.history())
                 elif modern and kind == "fetch":

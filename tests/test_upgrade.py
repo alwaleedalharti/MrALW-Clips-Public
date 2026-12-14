@@ -48,6 +48,37 @@ class HistoryTests(unittest.TestCase):
         waiter.start(); time.sleep(.1); store.clear(); waiter.join(1)
         self.assertFalse(waiter.is_alive()); self.assertEqual(result,[{'type':'empty'}])
 
+    def test_idle_wait_wakes_on_first_capture(self):
+        store = ImageStore()
+        results = []
+        waiting = threading.Event()
+        original_wait = store.changed.wait
+
+        def observe(timeout):
+            waiting.set()
+            return original_wait(timeout)
+
+        store.changed.wait = observe
+        reader = threading.Thread(target=lambda: results.append(store.snapshot("", 3)))
+        reader.start()
+        self.assertTrue(waiting.wait(2))
+        iid = store.put(example_png(), 32, 20)
+        reader.join(2)
+        self.assertEqual(results[0]["id"], iid)
+
+    def test_empty_wait_is_bounded_and_removal_is_immediate(self):
+        from unittest.mock import Mock
+        store = ImageStore()
+        store.changed.wait = Mock()
+        stopping = threading.Event()
+        stopping.set()
+        for args in [("previous", 3), ("", 0)]:
+            self.assertEqual(store.snapshot(*args), {"type": "empty"})
+        self.assertEqual(store.snapshot("", 3, stopping=stopping), {"type": "empty"})
+        store.changed.wait.assert_not_called()
+        store.snapshot("", 3)
+        store.changed.wait.assert_called_once_with(timeout=1.0)
+
     def test_invalid_configuration_and_wait(self):
         for ttl,cap in [(0,1),(300,10),(True,1),(300,True)]:
             with self.assertRaises(ValueError): ImageStore(ttl=ttl,capacity=cap)

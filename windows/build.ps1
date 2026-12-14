@@ -1,3 +1,4 @@
+param([switch]$Installer)
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
@@ -24,6 +25,7 @@ try {
     & .\.venv\Scripts\python.exe -m zipfile -c dist\MrALWClip-Windows.zip dist\MrALWClip
     if ($LASTEXITCODE -ne 0) { throw 'Packaging failed.' }
     Write-Host 'Built: windows\dist\MrALWClip-Windows.zip'
+    if ($Installer) { .\build_installer.ps1 }
 } finally {
     Pop-Location
 }

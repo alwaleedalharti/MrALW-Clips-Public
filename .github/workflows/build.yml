@@ -15,6 +15,10 @@ on:
         description: "بصمة ملف ZIP المعتمدة، عند إرفاق مسودة فقط"
         type: string
         required: false
+      setup_sha256:
+        description: "بصمة المثبّت المعتمدة، عند إرفاق مسودة فقط"
+        type: string
+        required: false
 permissions:
   contents: read
 concurrency:
@@ -24,7 +28,7 @@ jobs:
   startup-tests:
     if: >-
       inputs.platform == 'startup-tests' &&
-      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/windows/startup-stability-0352')
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/windows/performance-036')
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -42,7 +46,7 @@ jobs:
   windows:
     if: >-
       (github.ref == 'refs/heads/main' && (inputs.platform == 'windows' || inputs.platform == 'all' || inputs.platform == 'release')) ||
-      (github.ref == 'refs/heads/windows/startup-stability-0352' && inputs.platform == 'windows')
+      (github.ref == 'refs/heads/windows/performance-036' && inputs.platform == 'windows')
     timeout-minutes: 30
     runs-on: windows-latest
     steps:
@@ -72,6 +76,10 @@ jobs:
         env:
           QT_QPA_PLATFORM: windows
         run: python windows/verify_motion.py --output windows/build/previews/micro-interactions
+      - name: Measure native preview preparation
+        env:
+          QT_QPA_PLATFORM: windows
+        run: python windows/verify_performance.py
       - name: Generate application icon
         working-directory: windows
         env:
@@ -85,6 +93,8 @@ jobs:
       - name: Archive before running the application
         working-directory: windows/dist
         run: python -m zipfile -c MrALWClip-Windows.zip MrALWClip
+      - name: Build the per-user Windows installer
+        run: ./windows/build_installer.ps1
       - name: Packaged executable smoke test
         shell: pwsh
         env:
@@ -97,10 +107,13 @@ jobs:
         env:
           QT_QPA_PLATFORM: windows
         run: python windows/verify_packaged.py windows/dist/MrALWClip/MrALWClip.exe
+      - name: Test installation, upgrade, profile retention and removal
+        run: ./windows/verify_installer.ps1
       - name: Verify the Windows archive and record its checksum
         run: |
           python -m zipfile -t windows/dist/MrALWClip-Windows.zip
           if ($LASTEXITCODE -ne 0) { exit 1 }
+          Write-Output ("WINDOWS_SETUP_SHA256=" + (Get-FileHash windows/dist/MrALWClip-Setup.exe -Algorithm SHA256).Hash.ToLowerInvariant())
           Write-Output ("WINDOWS_ZIP_SHA256=" + (Get-FileHash windows/dist/MrALWClip-Windows.zip -Algorithm SHA256).Hash.ToLowerInvariant())
       - name: Record resolved dependencies
         run: python -m pip freeze > windows/dist/dependencies.txt
@@ -110,12 +123,13 @@ jobs:
           if-no-files-found: error
           retention-days: 3
           path: |
+            windows/dist/MrALWClip-Setup.exe
             windows/dist/MrALWClip-Windows.zip
             windows/dist/dependencies.txt
   windows-draft:
     if: >-
       github.repository == 'alwaleedalharti/MrALW-Clips-Public' &&
-      github.ref == 'refs/heads/windows/startup-stability-0352' && inputs.platform == 'windows-draft'
+      github.ref == 'refs/heads/windows/performance-036' && inputs.platform == 'windows-draft'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -128,9 +142,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BUILD: ${{ inputs.build_id }}
           EXPECTED: ${{ inputs.zip_sha256 }}
+          SETUP: ${{ inputs.setup_sha256 }}
         run: |
           set -euo pipefail
-          [[ "$BUILD" =~ ^[0-9]+$ && "$EXPECTED" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$BUILD" =~ ^[0-9]+$ && "$EXPECTED" =~ ^[0-9a-f]{64}$ && "$SETUP" =~ ^[0-9a-f]{64}$ ]]
           base="repos/$GITHUB_REPOSITORY/actions/runs/$BUILD"
           sha=$(gh api "$base" | jq -er --arg repo "$GITHUB_REPOSITORY" --arg branch "$GITHUB_REF_NAME" '
             select(.event == "workflow_dispatch" and .path == ".github/workflows/build.yml" and
@@ -139,7 +154,7 @@ jobs:
           gh api "$base/jobs" | jq -e --arg sha "$sha" '
             any(.jobs[]; .name == "windows" and .head_sha == $sha and .conclusion == "success")'
           echo "BUILD_SHA=$sha" >> "$GITHUB_ENV"
-          echo "TAG=windows-0.3.5.2-test-$BUILD" >> "$GITHUB_ENV"
+          echo "TAG=windows-0.3.6-test-$BUILD" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: MrALWClip-Windows
@@ -151,15 +166,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EXPECTED: ${{ inputs.zip_sha256 }}
+          SETUP: ${{ inputs.setup_sha256 }}
         run: |
           set -euo pipefail
+          echo "$SETUP  MrALWClip-Setup.exe" | sha256sum --check
           echo "$EXPECTED  MrALWClip-Windows.zip" | sha256sum --check
           unzip -tq MrALWClip-Windows.zip
           unzip -Z1 MrALWClip-Windows.zip | grep -Fx 'MrALWClip/MrALWClip.exe'
-          sha256sum MrALWClip-Windows.zip dependencies.txt > SHA256SUMS.txt
+          sha256sum MrALWClip-Windows.zip MrALWClip-Setup.exe dependencies.txt > SHA256SUMS.txt
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,targetCommitish,assets |
             jq -e --arg sha "$BUILD_SHA" '.isDraft and .targetCommitish == $sha and (.assets | length) == 0'
-          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" MrALWClip-Windows.zip dependencies.txt SHA256SUMS.txt
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" MrALWClip-Windows.zip MrALWClip-Setup.exe dependencies.txt SHA256SUMS.txt
   ios:
     if: github.ref == 'refs/heads/main' && (inputs.platform == 'ios' || inputs.platform == 'all' || inputs.platform == 'release')
     timeout-minutes: 40
@@ -219,6 +236,10 @@ jobs:
           win = next(ast.literal_eval(n.value) for n in module.body if isinstance(n, ast.Assign)
                      and any(getattr(t, 'id', '') == 'VERSION' for t in n.targets))
           desktop = P('bundles/windows/MrALWClip-Windows.zip')
+          setup = P('bundles/windows/MrALWClip-Setup.exe')
+          with setup.open('rb') as f:
+              if f.read(2) != b'MZ':
+                  raise ValueError('Invalid Windows installer')
           ipa = P('bundles/ios/MrALWClip-unsigned.ipa')
           with zipfile.ZipFile(desktop) as archive:
               if archive.testzip() is not None or not any(p.startswith('MrALWClip/_internal/') for p in archive.namelist()):
@@ -238,7 +259,7 @@ jobs:
           folder = P('release')
           folder.mkdir()
           with (folder / 'SHA256SUMS.txt').open('w') as sums:
-              for path in [desktop, ipa, P('bundles/windows/dependencies.txt')]:
+              for path in [desktop, setup, ipa, P('bundles/windows/dependencies.txt')]:
                   dest = folder / path.name
                   shutil.copyfile(path, dest)
                   with dest.open('rb') as src:
@@ -256,4 +277,4 @@ jobs:
           (cd release && sha256sum --check SHA256SUMS.txt)
           gh release create "$RELEASE_TAG" release/* --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --title "$RELEASE_TITLE" --latest \
-            --notes 'Windows 64-bit • فك ضغط MrALWClip-Windows.zip كاملًا في مجلد ثابت ثم شغّل MrALWClip.exe. من الإعدادات ← التشغيل والخلفية اختر تسجيل التطبيق في بدء التشغيل ثم احفظ. iPhone • حمّل MrALWClip-unsigned.ipa ووقّعه قبل التثبيت. ملفات Source code للمطورين فقط.'
+            --notes 'Windows 64-bit • ثبّت MrALWClip-Setup.exe أو فك ضغط MrALWClip-Windows.zip كاملًا في مجلد ثابت ثم شغّل MrALWClip.exe. من الإعدادات ← التشغيل والخلفية اختر تسجيل التطبيق في بدء التشغيل ثم احفظ. iPhone • حمّل MrALWClip-unsigned.ipa ووقّعه قبل التثبيت. ملفات Source code للمطورين فقط.'

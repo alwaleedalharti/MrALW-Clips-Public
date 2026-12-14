@@ -13,7 +13,7 @@ from PySide6.QtGui import QColor, QImage
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 from app import Window, encode_image
-from capture import CaptureCoordinator
+from capture import CaptureCoordinator, prepare_previews
 import settings
 
 
@@ -149,6 +149,43 @@ class CaptureTests(TestCase):
             with patch.object(QFileDialog, "getSaveFileName", choose):
                 self.w.save_selected()
             self.assertFalse(path.exists())
+
+    def test_bounded_worker_previews_keep_original_and_reuse_pixels(self):
+        import base64
+        image = QImage(2560, 1440, QImage.Format.Format_ARGB32)
+        image.fill(QColor(250, 120, 38, 180))
+        threads = []
+
+        def record_worker(original):
+            threads.append(threading.get_ident())
+            return prepare_previews(original)
+
+        with patch("capture.prepare_previews", side_effect=record_worker), \
+                patch.object(self.w, "register_image", side_effect=AssertionError("GUI decode")):
+            self.w.clipboard.setImage(image)
+            self.finish()
+            self.w.refresh()
+        self.assertEqual(len(threads), 1)
+        self.assertNotEqual(threads[0], threading.get_ident())
+        row = self.w.records[self.w.selected]
+        self.assertEqual(row["preview"].size().toTuple(), (1280, 720))
+        self.assertLessEqual(row["thumb"].width(), 440)
+        self.assertEqual(row["preview"].toImage().pixelColor(0, 0).alpha(), 180)
+        self.assertEqual(self.w.image_preview.pixmap.cacheKey(), self.w.history_preview.pixmap.cacheKey())
+        raw = base64.b64decode(self.w.store.fetch(self.w.selected)["png"])
+        self.assertEqual(raw, encode_image(image)[0])
+        self.w.clear_images()
+        self.assertFalse(self.w.records)
+        self.assertTrue(self.w.image_preview.pixmap.isNull())
+        self.assertTrue(self.w.history_preview.pixmap.isNull())
+
+    def test_portrait_and_tiny_previews(self):
+        for size, target in [((800, 1600), (360, 720)), ((44, 20), (44, 20))]:
+            image = QImage(*size, QImage.Format.Format_RGB32)
+            image.fill(QColor("blue"))
+            display, thumb = prepare_previews(image)
+            self.assertEqual(display.size().toTuple(), target)
+            self.assertLessEqual(thumb.height(), min(size[1], 260))
 
     def test_clear_releases_thumbnail(self):
         self.put(100)

@@ -1,9 +1,8 @@
 """MrALW Clip's Windows presentation. All transport stays in app/core."""
-import base64
 from datetime import datetime
 
 from PySide6.QtCore import Qt, QSize, QTimer, QVariantAnimation, QEasingCurve
-from PySide6.QtGui import QPixmap, QIcon, QFont, QPalette
+from PySide6.QtGui import QIcon, QFont, QPalette
 from PySide6.QtWidgets import (QWidget, QLabel, QVBoxLayout, QHBoxLayout, QGridLayout,
     QScrollArea, QStackedWidget, QComboBox, QLineEdit, QListWidget, QListWidgetItem,
     QAbstractItemView, QSizePolicy, QButtonGroup, QLayout, QMenu)
@@ -543,8 +542,8 @@ class DesktopUI:
             self.history_image_name.setText("لا توجد صورة محددة"); self.history_metadata.setText("ابحث أو غيّر الفلتر لعرض صور الجلسة.")
             self.history_target.setText("المستلم: —"); self.history_stage.setText("غير متاحة"); self.history_info.setText("صور مؤقتة في الذاكرة فقط."); self.history_preview_key=None; return
         if getattr(self,"history_preview_key",None)!=self.selected:
-            pix=QPixmap(); pix.loadFromData(base64.b64decode(item["png"]))
-            self.history_preview.setPixmap(pix.scaled(1280,720,Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation)); self.history_preview_key=self.selected
+            self.history_preview.setPixmap(record["preview"])
+            self.history_preview_key = self.selected
         self.history_image_name.setText(record["name"])
         self.history_metadata.setText(f"\u2066{item['width']} × {item['height']} px\u2069  ·  \u2066{record['bytes']/1024:.0f} KiB\u2069  ·  "+record["time"])
         self.history_target.setText("المستلم: "+self.preferences["device_name"])
@@ -562,9 +561,7 @@ class DesktopUI:
             self.image_name.setText("التقط بـ Win + Shift + S"); self.image_stage.setText("لا توجد صورة")
             self.detail.setText("صور مؤقتة في الذاكرة؛ الحفظ على القرص باختيارك فقط."); self.image_target.setText("المستلم: —"); return
         if self.preview_key!=self.selected:
-            pix=QPixmap(); pix.loadFromData(base64.b64decode(item["png"]))
-            # Retain a bounded presentation bitmap, never five full-size images.
-            self.image_preview.setPixmap(pix.scaled(1920,1080,Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation),new_image)
+            self.image_preview.setPixmap(record["preview"], new_image)
             self.preview_key=self.selected
         remaining=int(item["remaining"]); stage=record.get("stage","pending")
         self.image_name.setText(record["name"]+"  ·  "+record["time"])

@@ -3,7 +3,9 @@ from dataclasses import dataclass
 from hashlib import sha256
 import time
 
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage
+from core import PreparedImage
 
 
 @dataclass(frozen=True)
@@ -70,9 +72,26 @@ class CaptureCoordinator:
         return valid
 
 
+def prepare_previews(image):
+    """One shared display image for dashboard and history, plus the list icon."""
+    def fit(source, width, height):
+        if source.width() <= width and source.height() <= height:
+            return QImage(source)
+        return source.scaled(width, height, Qt.AspectRatioMode.KeepAspectRatio,
+                             Qt.TransformationMode.SmoothTransformation)
+
+    preview = fit(image, 1280, 720).convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+    preview.setDevicePixelRatio(1.0)
+    thumb = fit(preview, 440, 260)
+    if preview.isNull() or thumb.isNull():
+        raise ValueError("Preview generation failed")
+    return preview, thumb
+
+
 def prepare_capture(request, encode):
     # Normalize on the worker so a format-only change cannot duplicate a shot.
     pixels = request.image.convertToFormat(QImage.Format.Format_RGBA8888)
     digest = (pixels.width(), pixels.height(), sha256(pixels.constBits()).digest())
     del pixels  # Release the normalized buffer before allocating the PNG.
-    return encode(request.image), digest
+    prepared = PreparedImage.from_png(*encode(request.image))
+    return (prepared, prepare_previews(request.image)), digest

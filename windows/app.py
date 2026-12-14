@@ -19,7 +19,7 @@ from core import ClipServer, ImageStore, MAX_IMAGE, MAX_PIXELS, PORT, fingerprin
 from identity import load_identity
 from ui import DesktopUI
 from native import accessibility_preferences, clipboard_sequence, native_hidden
-from capture import CaptureCoordinator, prepare_capture
+from capture import CaptureCoordinator, prepare_capture, prepare_previews
 from design import icon
 import settings
 from startup_log import ignore_event
@@ -388,9 +388,19 @@ class Window(DesktopUI, QMainWindow):
         future.add_done_callback(completed)
 
     def register_image(self, iid, png):
-        self.record_order += 1; pix = QPixmap(); pix.loadFromData(png)
-        self.records[iid] = {"name": "لقطة " + str(self.record_order).zfill(2), "time": datetime.now().strftime("%H:%M:%S"),
-            "bytes": len(png), "order": self.record_order, "thumb": pix.scaled(440, 260, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation), "stage": "pending", "acknowledged": False}
+        # Synthetic fixtures and records inserted directly into the store.
+        self.register_previews(iid, len(png), prepare_previews(QImage.fromData(png)))
+
+    def register_previews(self, iid, size, images):
+        preview, thumb = images
+        self.record_order += 1
+        self.records[iid] = {
+            "name": "لقطة " + str(self.record_order).zfill(2),
+            "time": datetime.now().strftime("%H:%M:%S"),
+            "bytes": size, "order": self.record_order,
+            "preview": QPixmap.fromImage(preview), "thumb": QPixmap.fromImage(thumb),
+            "stage": "pending", "acknowledged": False,
+        }
 
     @Slot(object)
     def capture_finished(self, result):
@@ -403,9 +413,9 @@ class Window(DesktopUI, QMainWindow):
             if not payload:
                 self.status.setText("تعذّر تجهيز الصورة؛ الحد ٨ MiB و١٦ مليون بكسل.")
             elif accepted:
-                png, width, height = payload
-                self.selected = self.store.put(png, width, height)
-                self.register_image(self.selected, png)
+                prepared, images = payload
+                self.selected = self.store.publish(prepared)
+                self.register_previews(self.selected, prepared.size, images)
                 self.session_captures += 1
                 self.status.setText("الصورة جاهزة؛ ننتظر إقرار وصول الهاتف.")
                 self.refresh(new_image=True)

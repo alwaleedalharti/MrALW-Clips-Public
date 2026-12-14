@@ -393,7 +393,7 @@ class TransferPath(QWidget):
 def stylesheet(t, pt):
     return f'''
     QWidget {{ color:{t['text']}; font-family:"Segoe UI", "Noto Sans Arabic", sans-serif; font-size:{pt}pt; }}
-    QMainWindow {{ background:{t['bg']}; }}
+    QMainWindow, QMessageBox, QMessageBox QLabel {{ background:{t['bg']}; }}
     QWidget#shell {{ background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {t['sidebar']},stop:0.35 {t['bg']},stop:1 {t['bg']}); }}
     QWidget#sidebar {{ background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 {t['elevated']},stop:0.45 {t['sidebar']},stop:1 {t['bg']}); border-left:1px solid {t['border']}; }}
     QWidget#page, QWidget#transparent, QScrollArea, QScrollArea>QWidget>QWidget {{ background:transparent; }}

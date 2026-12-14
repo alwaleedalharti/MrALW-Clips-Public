@@ -87,3 +87,33 @@ class DiagnosticChecks(TestCase):
                 w.shutdown()
                 w.deleteLater()
                 app.processEvents()
+
+    def test_message_box_text_contrasts_with_painted_background(self):
+        from PySide6.QtWidgets import QLabel, QMessageBox
+        from motion import contrast_ratio
+        app = QApplication.instance() or QApplication([])
+        w = Window(preview=True, preferences=settings.DEFAULTS.copy())
+        try:
+            w.high_contrast = False
+            for theme in ("dark", "light"):
+                w.preferences["theme"] = theme
+                w.apply_theme()
+                box = QMessageBox(QMessageBox.Icon.Information, "حالة الاتصال",
+                                  "أُغلقت الجلسة السابقة بصورة طبيعية.", parent=w)
+                box.show()
+                try:
+                    app.processEvents()
+                    label = next(item for item in box.findChildren(QLabel) if item.text() == box.text())
+                    pixels = box.grab().toImage()
+                    corner = label.mapTo(box, label.rect().topLeft())
+                    scale = pixels.devicePixelRatio()
+                    background = pixels.pixelColor(round(corner.x()*scale), round(corner.y()*scale))
+                    foreground = label.palette().color(label.foregroundRole())
+                    self.assertGreaterEqual(contrast_ratio(foreground, background), 4.5, theme)
+                finally:
+                    box.close()
+                    box.deleteLater()
+        finally:
+            w.shutdown()
+            w.deleteLater()
+            app.processEvents()

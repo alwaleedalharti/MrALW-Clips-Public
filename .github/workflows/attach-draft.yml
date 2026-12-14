@@ -71,12 +71,12 @@ jobs:
         run: |
           set -euo pipefail
           mkdir release
-          for file in windows/MrALWClip-Windows.zip ios/MrALWClip-unsigned.ipa windows/dependencies.txt; do
+          for file in windows/MrALWClip-Windows.zip windows/MrALWClip-Setup.exe ios/MrALWClip-unsigned.ipa windows/dependencies.txt; do
             [[ -f "$file" && ! -L "$file" && -s "$file" ]]
             cp -- "$file" release/
           done
           cd release
-          sha256sum MrALWClip-Windows.zip MrALWClip-unsigned.ipa dependencies.txt > SHA256SUMS.txt
+          sha256sum MrALWClip-Windows.zip MrALWClip-Setup.exe MrALWClip-unsigned.ipa dependencies.txt > SHA256SUMS.txt
           echo "$EXPECTED  SHA256SUMS.txt" | sha256sum --check
       - name: إرفاق الملفات دون نشر المسودة أو استبدال أي ملف
         env:
@@ -89,4 +89,4 @@ jobs:
             jq -e --arg tag "$RELEASE_TAG" --arg sha "$BUILD_SHA" '
               .draft and .tag_name == $tag and .target_commitish == $sha and (.assets | length) == 0'
           gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
-            release/MrALWClip-Windows.zip release/MrALWClip-unsigned.ipa release/dependencies.txt release/SHA256SUMS.txt
+            release/MrALWClip-Windows.zip release/MrALWClip-Setup.exe release/MrALWClip-unsigned.ipa release/dependencies.txt release/SHA256SUMS.txt

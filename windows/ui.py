@@ -369,6 +369,7 @@ class DesktopUI:
             if n==6:
                 content.addWidget(self.label("Windows "+settings.VERSION+"  •  متوافق مع iPhone 0.2.2","section"))
                 content.addWidget(self.label("Ctrl + Shift + Enter للإرسال اليدوي · Ctrl + C لنسخ الصورة · Ctrl + S للحفظ · Ctrl + O للفتح · Alt + 1…4 للتنقل.","muted"))
+                content.addWidget(self.button("فحص الاتصال وآخر جلسة", self.diagnose, symbol="info"))
                 content.addWidget(self.button("فتح مجلد سجلات التشغيل",self.open_diagnostics,symbol="folder"))
                 content.addWidget(self.button("تحميل التحديثات من GitHub",self.open_updates,symbol="open"))
             content.addStretch(); card=self.card(content,True); self.settings_cards.append(card); self.settings_stack.addWidget(card)
@@ -589,10 +590,10 @@ class DesktopUI:
         self.pair_state_description.setText("الربط يعمل. أخفِ QR للحفاظ على خصوصية الرمز." if connections else "الخادم ينتظر الهاتف. افتح التطبيق على الآيفون وامسح الرمز." if self.server else "اختر عنوان الكمبيوتر، ثم ابدأ الاتصال.")
         self.pair_start_button.setEnabled(not self.start_pending)
         self.pair_start_button.setText("جاري بدء الاتصال…" if self.start_pending else "إظهار رمز الربط" if self.server else "بدء الاتصال وعرض الرمز")
-        failed=not self.server and not self.start_pending and ("تعذّر" in self.host_error.text() or "غير صالح" in self.host_error.text())
+        failed = not self.server and not self.start_pending and self.start_failure is not None
         self.pair_state_icon.color="danger" if failed else "accent"
         if failed:
-            self.pair_state.setText("تعذّر بدء الاتصال"); self.pair_state_description.setText(self.host_error.text()); self.pair_state_icon.name="help"
+            self.pair_state.setText("تعذّر بدء الاتصال"); self.pair_state_description.setText(self.start_failure.message); self.pair_state_icon.name="help"
         elif self.start_pending:
             self.pair_state.setText("جاري بدء الاتصال…"); self.pair_state_description.setText("انتظر لحظة؛ تُجهّز الخدمة في الخلفية.")
         self.pair_state_icon.update()

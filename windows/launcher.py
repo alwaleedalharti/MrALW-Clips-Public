@@ -55,9 +55,20 @@ def main():
         trace = StartupLog(settings.settings_path().parent, settings.VERSION)
         trace("login" if startup else "launch")
 
-    from PySide6.QtCore import QStandardPaths, QTimer
-    from PySide6.QtWidgets import QApplication, QMessageBox
-    from instance import InstanceGuard
+    try:
+        from PySide6.QtCore import QStandardPaths, QTimer
+        from PySide6.QtWidgets import QApplication, QMessageBox
+        from instance import InstanceGuard
+    except (ImportError, OSError):
+        trace("qt-load-error")
+        if preview:
+            raise
+        if os.name == "nt":
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(
+                None, "تعذّر تحميل مكونات Qt. تحقق من اكتمال التثبيت ومن وجود مجلد _internal بجوار البرنامج.",
+                "MrALW Clip", 0x10)
+        return 1
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
     trace("qt-ready")
@@ -95,9 +106,9 @@ def main():
             if recovery:
                 app.setStyle("Fusion")
                 trace("recovery")
-        from app import Window, smoke_window
-        from placement import position_window
         try:
+            from app import Window, smoke_window
+            from placement import position_window
             trace("window-creating")
             window = Window(preview=preview, preferences=settings.DEFAULTS.copy() if smoke else None,
                             trace=trace, recovery=recovery)

@@ -13,9 +13,12 @@ function Invoke-ClipPython {
 function Confirm-ClipBinary([string]$Path, [string]$Version) {
     $binary = (Get-Item -LiteralPath $Path).FullName
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($binary)
-    if ($info.CompanyName -ne 'MrALW Clip' -or $info.ProductName -ne 'MrALW Clip' -or
+    # Inno Setup pads its fixed-size version strings with trailing spaces.
+    $company = ([string]$info.CompanyName).TrimEnd(' ')
+    $product = ([string]$info.ProductName).TrimEnd(' ')
+    if ($company -cne 'MrALW Clip' -or $product -cne 'MrALW Clip' -or
         [version]"$($info.FileMajorPart).$($info.FileMinorPart).$($info.FileBuildPart).$($info.FilePrivatePart)" -ne [version]$Version) {
-        throw "Unexpected version resource: $Path $($info.ProductName) $($info.FileVersion)"
+        throw "Unexpected version resource: $Path company=[$company] product=[$product] file=$($info.FileVersion)"
     }
     if ($CertificateThumbprint) {
         & $signTool sign /s My /sha1 $CertificateThumbprint /fd SHA256 /tr $TimestampUrl /td SHA256 $binary
@@ -30,7 +33,7 @@ function Confirm-ClipBinary([string]$Path, [string]$Version) {
     if (!$CertificateThumbprint -and $signature.Status -ne 'NotSigned') {
         throw "Unexpected signature status: $Path"
     }
-    Write-Output "METADATA $Path $($info.ProductName) $Version Authenticode=$($signature.Status)"
+    Write-Output "METADATA $Path $product $Version Authenticode=$($signature.Status)"
 }
 Push-Location $PSScriptRoot
 try {

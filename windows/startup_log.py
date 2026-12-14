@@ -11,6 +11,7 @@ class StartupLog:
         self.start = time.monotonic()
         self.pid = os.getpid()
         self.early_exits = 0
+        self.previous = None
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             if self.path.exists() and self.path.stat().st_size > 128 * 1024:
@@ -34,6 +35,7 @@ class StartupLog:
             with self.path.open("rb") as stream:
                 stream.seek(max(0, os.fstat(stream.fileno()).st_size - 131072))
                 lines = stream.read().splitlines()
+            self.previous = previous_session(lines, self.version)
             for line in reversed(lines):
                 fields = line.decode("ascii", errors="ignore").split()
                 if len(fields) != 5 or fields[1] != self.version:
@@ -54,3 +56,28 @@ class StartupLog:
 
 def ignore_event(event):
     pass
+
+
+def previous_session(lines, version):
+    """Report the last primary session, ignoring activation-only processes."""
+    owner = None
+    result = None
+    for raw in lines:
+        fields = raw.split()
+        if len(fields) != 5 or fields[1] != version.encode("ascii") or not fields[2].isdigit():
+            continue
+        pid, event = fields[2], fields[4]
+        if event in (b"owner-0", b"owner-1", b"owner-2"):
+            owner = pid
+            result = "لم يُسجّل انتهاء الجلسة السابقة. السبب غير معروف."
+        elif event == b"qt-load-error":
+            result = "تعذّر تحميل مكونات Qt. تحقّق من اكتمال ملفات التثبيت."
+        elif owner and pid == owner:
+            if event == b"initialization-error":
+                result = "تعذّر تجهيز النافذة أو قناة استعادة التطبيق."
+            elif event == b"python-error":
+                result = "سُجّل خطأ برمجي في الجلسة السابقة. راجع crash.log محليًا."
+            elif event == b"closed":
+                result = "أُغلقت الجلسة السابقة بصورة طبيعية."
+                owner = None
+    return result

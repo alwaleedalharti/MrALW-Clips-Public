@@ -23,6 +23,7 @@ from capture import CaptureCoordinator, prepare_capture, prepare_previews
 from design import icon
 import settings
 from startup_log import ignore_event
+from diagnostics import INVALID_HOST, classify_start_failure
 
 BUILD_URL = "https://github.com/alwaleedalharti/MrALW-Clips-Public/releases"
 
@@ -75,6 +76,7 @@ class Window(DesktopUI, QMainWindow):
         self.identity = None if preview else load_identity()
         self.trace("identity-ready")
         self.server = None; self.pending_server = None; self.start_pending = False; self.shutting_down = False
+        self.start_failure = None
         self.server_lifecycle = threading.Lock()
         self.paused = False; self.epoch = 0; self.selected = ""; self.last_ids = []
         self.captures = CaptureCoordinator()
@@ -257,7 +259,7 @@ class Window(DesktopUI, QMainWindow):
         if self.preview_mode or self.shutting_down or self.start_pending: return
         host = self.host.currentText().strip()
         if not private_ipv4(host):
-            self.host_error.setText("العنوان غير صالح. اختر IPv4 محليًا، مثل 192.168.1.20.")
+            self.report_start_failure(INVALID_HOST)
             self.navigate(3); self.host.setFocus(); return
         self.stop(); epoch = self.epoch; self.start_pending = True; identity = self.identity
         self.trace("network-start")
@@ -266,7 +268,8 @@ class Window(DesktopUI, QMainWindow):
         future = self.network_executor.submit(create)
         def completed(f):
             try: server, error = f.result(), None
-            except Exception: server, error = None, "تعذّر البدء؛ تحقق من عنوان الشبكة والمنفذ 45831."
+            except Exception as exc:
+                server, error = None, classify_start_failure(exc)
             with self.server_lifecycle:
                 stale = self.shutting_down or epoch != self.epoch
                 if not stale: self.pending_server = server
@@ -277,6 +280,14 @@ class Window(DesktopUI, QMainWindow):
             except RuntimeError:
                 if server: server.stop()
         future.add_done_callback(completed)
+
+    def report_start_failure(self, error):
+        self.start_failure = error
+        self.reveal_pairing = False
+        self.trace(error.event)
+        self.status.setText(error.message)
+        self.host_error.setText(error.message)
+        self.refresh()
 
     @Slot(object)
     def server_started(self, result):
@@ -291,8 +302,8 @@ class Window(DesktopUI, QMainWindow):
             return
         self.start_pending = False
         if error:
-            self.trace("network-unavailable")
-            self.reveal_pairing = False; self.status.setText(error); self.host_error.setText(error); self.refresh(); return
+            self.report_start_failure(error)
+            return
         self.server = server; self.allow_capture = True; self.preferences["host"] = host
         self.trace("network-ready")
         self.persist_preferences(); self.status.setText("جاهز لصورة جديدة. الربط محفوظ؛ امسح QR عند أول استخدام.")
@@ -307,6 +318,8 @@ class Window(DesktopUI, QMainWindow):
 
     def stop(self):
         self.auto_start_timer.stop()
+        self.start_failure = None
+        self.host_error.setText("اختر عنوان IPv4 المحلي للكمبيوتر لبدء الاتصال.")
         with self.server_lifecycle:
             self.allow_capture = False; self.epoch += 1; self.start_pending = False
             server, self.server = self.server, None
@@ -588,11 +601,17 @@ class Window(DesktopUI, QMainWindow):
         self.refresh_presentation(state); self.render_selected(new_image)
 
     def diagnose(self):
-        if not self.server: text="الاتصال متوقف. اختر عنوان الشبكة في صفحة الربط وابدأ الاتصال."
+        if self.start_pending:
+            text = "جاري تجهيز الاتصال المحلي."
+        elif not self.server:
+            text = self.start_failure.message if self.start_failure else "الاتصال متوقف. اختر عنوان الشبكة في صفحة الربط وابدأ الاتصال."
         else:
             host,port=self.server.listener.getsockname(); count=self.server.status()["connections"]
             text=f"الخادم يعمل على {host}:{port}\nجلسات مصادقة ناجحة: {count}\n"
             text+="الاتصال بالهاتف مؤكد." if count else "تحقق من نفس الشبكة، صلاحية Local Network وجدار حماية Windows. لا يمكن تحديد سبب المنع بدقة هنا."
+        previous = getattr(self.trace, "previous", None)
+        if isinstance(previous, str) and previous:
+            text += "\n\n" + previous
         QMessageBox.information(self,"حالة الاتصال",text)
 
     def open_diagnostics(self):

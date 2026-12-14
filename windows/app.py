@@ -536,7 +536,7 @@ class Window(DesktopUI, QMainWindow):
 
     def select_history(self, current, previous=None):
         if current:
-            self.selected=current.data(Qt.ItemDataRole.UserRole); self.render_selected()
+            self.selected = current.data(Qt.ItemDataRole.UserRole)
             # Keep both real lists synchronized without rebuilding them on selection.
             for target in (self.history,self.history_list):
                 target.blockSignals(True)
@@ -544,6 +544,9 @@ class Window(DesktopUI, QMainWindow):
                     entry=target.item(n)
                     if entry.data(Qt.ItemDataRole.UserRole)==self.selected: target.setCurrentItem(entry); break
                 target.blockSignals(False)
+            # History actions depend on the selected row in the gallery.
+            # Render once both lists agree, including clicks on recent shots.
+            self.render_selected()
 
     @Slot()
     def refresh_tick(self):

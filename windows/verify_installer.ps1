@@ -63,3 +63,18 @@ Invoke-ClipInstaller 'dist\MrALWClip-Setup.exe'
 if ((Read-ClipStartup) -or (Test-Path $desktop)) { throw 'Unexpected opt-in' }
 Invoke-ClipInstaller "$app\unins000.exe"
 Write-Output 'SETUP default opt-out OK'
+# Mimic a user who already enabled startup in the portable build.
+$portable = '"' + (Resolve-Path 'dist\MrALWClip\MrALWClip.exe').Path + '" --startup'
+Set-ItemProperty -LiteralPath $run -Name MrALWClip -Value $portable
+Invoke-ClipInstaller 'dist\MrALWClip-Setup.exe'
+if ((Read-ClipStartup) -ne ('"' + $exe + '" --startup')) { throw 'Portable migration failed' }
+# Uninstall should respect a later switch back to the portable version.
+Set-ItemProperty -LiteralPath $run -Name MrALWClip -Value $portable
+Invoke-ClipInstaller "$app\unins000.exe"
+if ((Read-ClipStartup) -ne $portable) { throw 'Portable startup lost' }
+Remove-ItemProperty -LiteralPath $run -Name MrALWClip
+Write-Output 'SETUP portable startup migration and subsequent portable preference OK'
+foreach ($file in @('dist\MrALWClip-Setup.exe', 'dist\MrALWClip\MrALWClip.exe')) {
+    $signature = Get-AuthenticodeSignature -FilePath $file
+    Write-Output "AUTHENTICODE $file $($signature.Status)"
+}

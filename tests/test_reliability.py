@@ -179,6 +179,18 @@ class CaptureTests(TestCase):
         self.assertTrue(self.w.image_preview.pixmap.isNull())
         self.assertTrue(self.w.history_preview.pixmap.isNull())
 
+    def test_recent_selection_updates_gallery_without_timer(self):
+        self.put(100)
+        self.finish()
+        self.put(200)
+        self.finish()
+        self.w.history.setCurrentRow(1)
+        self.assertEqual(self.w.history_list.currentRow(), 1)
+        self.assertTrue(self.w.history_open.isEnabled())
+        for canvas in (self.w.image_preview, self.w.history_preview):
+            self.assertEqual(canvas.pixmap.cacheKey(), self.w.records[self.w.selected]["preview"].cacheKey())
+        self.assertEqual(self.w.store.fetch(self.w.selected)["width"], 100)
+
     def test_portrait_and_tiny_previews(self):
         for size, target in [((800, 1600), (360, 720)), ((44, 20), (44, 20))]:
             image = QImage(*size, QImage.Format.Format_RGB32)

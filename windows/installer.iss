@@ -7,7 +7,13 @@
 AppId=MrALWClip.Windows
 AppName=MrALW Clip
 AppVersion={#AppVersion}
+AppPublisher=MrALW Clip
+AppPublisherURL=https://github.com/alwaleedalharti/MrALW-Clips-Public
 VersionInfoVersion={#AppVersion}
+VersionInfoCompany=MrALW Clip
+VersionInfoProductName=MrALW Clip
+VersionInfoDescription=MrALW Clip Setup
+VersionInfoProductVersion={#AppVersion}
 AppSupportURL=https://github.com/alwaleedalharti/MrALW-Clips-Public
 DefaultDirName={localappdata}\Programs\MrALW Clip
 DisableDirPage=yes

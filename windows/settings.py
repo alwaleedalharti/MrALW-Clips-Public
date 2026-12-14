@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-VERSION = "0.3.6"
+VERSION = "0.3.7"
 DEFAULTS = {"close_action": "tray", "auto_start": False, "start_minimized": False,
             "auto_connect": True, "host": "", "ttl": 300, "capacity": 1,
             "manual_send": False, "theme": "dark", "monitor_clipboard": True,

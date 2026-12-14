@@ -44,13 +44,15 @@ if (!(Test-Path "$app\_internal\old.fixture")) { throw 'Test file missing' }
 'personal' | Set-Content "$app\personal.fixture"
 Write-Output 'SETUP first install, shortcuts and optional startup OK'
 Invoke-ClipInstaller 'dist\MrALWClip-Setup.exe'
+python distribution.py --compare $app
+if ($LASTEXITCODE -ne 0) { throw 'Installed files differ from portable archive' }
 if ((Get-ClipProfile) -ne $profileBefore) { throw 'Profile changed during upgrade' }
 if ((Read-ClipStartup) -ne ('"' + $exe + '" --startup')) { throw 'Lost startup on upgrade' }
 if ((Test-Path "$app\_internal\old.fixture") -or !(Test-Path "$app\_internal\changed.fixture")) { throw 'Retirement failed' }
 if (!(Test-Path $desktop) -or !(Test-Path $menu)) { throw 'Upgrade lost shortcuts' }
 $entries = @(Get-ChildItem HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall | Where-Object PSChildName -eq 'MrALWClip.Windows_is1')
 $version = (Select-String -Path settings.py -Pattern '^VERSION = "([0-9.]+)"$').Matches[0].Groups[1].Value
-if ($entries.Count -ne 1 -or $entries[0].GetValue('DisplayVersion') -ne $version) { throw 'Upgrade registration failed' }
+if ($entries.Count -ne 1 -or $entries[0].GetValue('Publisher') -ne 'MrALW Clip' -or $entries[0].GetValue('DisplayVersion') -ne $version) { throw 'Upgrade registration failed' }
 $env:QT_QPA_PLATFORM = 'offscreen'
 $smoke = Start-Process $exe -ArgumentList '--smoke-test' -Wait -PassThru
 if ($smoke.ExitCode -ne 0) { throw 'Installed binary failed' }

@@ -1,4 +1,4 @@
-# Build resolves current compatible releases. Record pip freeze for each build.
+# Developer ranges only. Windows distribution builds use requirements-win.lock.
 cryptography>=46,<52
 Pillow>=12,<13
 qrcode==8.2
